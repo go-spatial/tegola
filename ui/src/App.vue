@@ -18,7 +18,7 @@ import axios from "axios";
 
 // for production the apiRoot is empty so relative URLs are used
 let apiRoot = "";
-if (process.env.NODE_ENV !== "production") {
+if (import.meta.env.DEV) {
   // for development it's easier to use a remote capabilities endpoint
   apiRoot = "https://tegola-osm-demo.go-spatial.org/v1/";
 }
@@ -134,7 +134,7 @@ html {
   padding: 0;
 }
 
-.maplibregl-popup-content ul>li {
+.maplibregl-popup-content ul > li {
   list-style: none;
   padding: 0;
 }

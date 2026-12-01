@@ -5,42 +5,32 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "vite build",
-		"preview": "vite preview"
+		"preview": "vite preview",
+		"lint": "eslint ."
 	},
 	"dependencies": {
-		"axios": "^1.15.0",
-		"core-js": "^3.30.2",
-		"maplibre-gl": "^4.0.0",
-		"vue": "^3.2.47"
+		"axios": "^1.21.1",
+		"maplibre-gl": "^6.20.0",
+		"vue": "^3.5.46"
 	},
 	"devDependencies": {
-		"@vitejs/plugin-vue": "^6.0.5",
-		"@vue/compiler-sfc": "^3.2.47",
-		"babel-eslint": "~10.0.3",
-		"eslint": "^8.40.0",
-		"eslint-config-prettier": "^8.8.0",
-		"eslint-plugin-prettier": "^4.2.1",
-		"eslint-plugin-vue": "9.11.0",
-		"prettier": "^2.8.8",
-		"vite": "^8.0.8"
-	},
-	"eslintConfig": {
-		"root": true,
-		"env": {
-			"node": true
-		},
-		"extends": [
-			"plugin:vue/essential",
-			"plugin:prettier/recommended",
-			"eslint:recommended"
-		],
-		"parserOptions": {
-			"parser": "babel-eslint"
-		},
-		"rules": {}
+		"@eslint/js": "^10.0.1",
+		"@vitejs/plugin-vue": "^6.1.0",
+		"eslint": "^10.16.0",
+		"eslint-config-prettier": "^10.1.9",
+		"eslint-plugin-prettier": "^5.5.7",
+		"eslint-plugin-vue": "^10.13.0",
+		"globals": "^17.15.0",
+		"prettier": "^3.10.1",
+		"vite": "^8.4.0",
+		"vue-eslint-parser": "^10.4.2"
 	},
 	"browserslist": [
 		"> 1%",
 		"last 2 versions"
-	]
+	],
+	"type": "module",
+	"engines": {
+		"node": "^20.19.0 || >=22.12.0"
+	}
 }

@@ -1,6 +1,6 @@
 # ui
 
-The client side code for tegola's internal viewer. This codebase is built using vue.js 2.6 and uses [vite](https://vite.dev/) for building. The following npm commands can be used for basic operations:
+The client side code for tegola's internal viewer. This codebase is built using [vue.js 3](https://vuejs.org/), [MapLibre GL JS](https://maplibre.org/) and uses [vite](https://vite.dev/) for building. The following npm commands can be used for basic operations:
 
 ## Project setup
 

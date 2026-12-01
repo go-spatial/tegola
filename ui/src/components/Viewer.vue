@@ -6,7 +6,7 @@
 import { store, mutations } from "@/globals/store";
 import { mapSetters } from "@/globals/map";
 import ToggleTileBoundariesControl from "./MapControls";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 
 export default {
   name: "Viewer",

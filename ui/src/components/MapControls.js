@@ -16,7 +16,8 @@ export default class ToggleTileBoundariesControl {
     // build button with grid icon
     let btn = document.createElement("button");
     btn.title = "Toggle tile boundaries";
-    btn.className = "maplibregl-ctrl-icon maplibregl-ctrl-toggle-tile-boundaries";
+    btn.className =
+      "maplibregl-ctrl-icon maplibregl-ctrl-toggle-tile-boundaries";
     this._container.appendChild(btn);
 
     return this._container;
