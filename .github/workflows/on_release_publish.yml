@@ -60,6 +60,13 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
       - name: Build embedded UI
         run: |
           pushd ${GITHUB_WORKSPACE}/server

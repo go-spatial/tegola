@@ -68,14 +68,17 @@ func main() {
 	fmt.Printf("Changed to directory: %v\n", fileDir())
 	// Check to see if npm is installed.
 	if _, err := runCmd("npm", "version"); err != nil {
+		// in CI a missing npm would silently ship an empty UI, so fail loudly
+		if os.Getenv("CI") != "" {
+			fmt.Printf("Did not find npm, which is required to build the UI in CI\n")
+			os.Exit(1)
+		}
 		fmt.Printf("Did not find npm, not running...")
 		os.Exit(0)
 	}
 
-	run("npx", "browserslist@latest", "--update-db")
-
-	// install npm dependencies
-	run("npm", "install")
+	// install npm dependencies exactly as pinned in package-lock.json
+	run("npm", "ci")
 	// build app
 	run("npm", "run", "build")
 
