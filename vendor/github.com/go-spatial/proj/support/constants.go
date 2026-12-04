@@ -22,3 +22,6 @@ const (
 
 // DegToRad is the multiplication factor to convert degrees to radians
 const DegToRad = 0.017453292519943296
+
+// RadToDeg is the multiplication factor to convert radians to degrees
+const RadToDeg = 57.295779513082320876798154814105

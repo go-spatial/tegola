@@ -47,3 +47,18 @@ var DatumsTable = map[string]*DatumTableEntry{
 	"intl":          {"nzgd49", "towgs84=59.47,-5.04,187.44,0.47,-0.1,1.024,-4.5993", "intl", "New Zealand Geodetic Datum 1949", nil},
 	"airy":          {"OSGB36", "towgs84=446.448,-125.157,542.060,0.1502,0.2470,0.8421,-20.4894", "airy", "Airy 1830", nil},
 }
+
+// LookupDatum returns the datum with the given ID, as used in "+datum=ID"
+// (for example "NAD83" or "OSGB36").
+//
+// DatumsTable is keyed by ellipsoid for historical reasons, so a lookup in
+// the map by datum ID only works when the two happen to coincide.
+func LookupDatum(id string) (*DatumTableEntry, bool) {
+	for _, entry := range DatumsTable {
+		if entry.ID == id {
+			return entry, true
+		}
+	}
+	entry, ok := DatumsTable[id]
+	return entry, ok
+}

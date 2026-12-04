@@ -36,7 +36,7 @@ type Airy struct {
 }
 
 // NewAiry returns a new Airy
-func NewAiry(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewAiry(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	op := &Airy{}
 	op.System = system
 
@@ -48,8 +48,8 @@ func NewAiry(system *core.System, desc *core.OperationDescription) (core.IConver
 }
 
 // Forward goes forewards
-func (op *Airy) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
+func (op *Airy) Fwd(lp core.CoordLP) (core.CoordXY, error) {
+	xy := core.CoordXY{X: 0.0, Y: 0.0}
 
 	Q := op
 
@@ -68,7 +68,7 @@ func (op *Airy) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
 			cosz = Q.sinph0*sinphi + Q.cosph0*cosz
 		}
 		if !Q.nocut && cosz < -eps10 {
-			return nil, merror.New(merror.ToleranceCondition)
+			return xy, merror.New(merror.ToleranceCondition)
 		}
 		s := 1. - cosz
 		if math.Abs(s) > eps10 {
@@ -87,7 +87,7 @@ func (op *Airy) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
 	case modeSPole, modeNPole:
 		lp.Phi = math.Abs(Q.phalfpi - lp.Phi)
 		if !Q.nocut && (lp.Phi-eps10) > support.PiOverTwo {
-			return nil, merror.New(merror.ToleranceCondition)
+			return xy, merror.New(merror.ToleranceCondition)
 		}
 		lp.Phi *= 0.5
 		if lp.Phi > eps10 {
@@ -108,7 +108,7 @@ func (op *Airy) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
 }
 
 // Inverse is not allowed
-func (*Airy) Inverse(*core.CoordXY) (*core.CoordLP, error) {
+func (*Airy) Inv(core.CoordXY) (core.CoordLP, error) {
 	panic("no such conversion")
 }
 

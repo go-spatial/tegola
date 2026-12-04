@@ -30,7 +30,7 @@ type Merc struct {
 }
 
 // NewMerc returns a new Merc
-func NewMerc(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewMerc(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	op := &Merc{
 		isSphere: false,
 	}
@@ -44,7 +44,7 @@ func NewMerc(system *core.System, desc *core.OperationDescription) (core.IConver
 }
 
 // Forward goes forewards
-func (op *Merc) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
+func (op *Merc) Fwd(lp core.CoordLP) (core.CoordXY, error) {
 
 	if op.isSphere {
 		return op.sphericalForward(lp)
@@ -53,7 +53,7 @@ func (op *Merc) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
 }
 
 // Inverse goes backwards
-func (op *Merc) Inverse(xy *core.CoordXY) (*core.CoordLP, error) {
+func (op *Merc) Inv(xy core.CoordXY) (core.CoordLP, error) {
 
 	if op.isSphere {
 		return op.sphericalInverse(xy)
@@ -63,8 +63,8 @@ func (op *Merc) Inverse(xy *core.CoordXY) (*core.CoordLP, error) {
 
 //---------------------------------------------------------------------
 
-func (op *Merc) ellipsoidalForward(lp *core.CoordLP) (*core.CoordXY, error) { /* Ellipsoidal, forward */
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
+func (op *Merc) ellipsoidalForward(lp core.CoordLP) (core.CoordXY, error) { /* Ellipsoidal, forward */
+	xy := core.CoordXY{X: 0.0, Y: 0.0}
 
 	P := op.System
 	PE := op.System.Ellipsoid
@@ -77,8 +77,8 @@ func (op *Merc) ellipsoidalForward(lp *core.CoordLP) (*core.CoordXY, error) { /*
 	return xy, nil
 }
 
-func (op *Merc) sphericalForward(lp *core.CoordLP) (*core.CoordXY, error) { /* Spheroidal, forward */
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
+func (op *Merc) sphericalForward(lp core.CoordLP) (core.CoordXY, error) { /* Spheroidal, forward */
+	xy := core.CoordXY{X: 0.0, Y: 0.0}
 
 	P := op.System
 
@@ -90,8 +90,8 @@ func (op *Merc) sphericalForward(lp *core.CoordLP) (*core.CoordXY, error) { /* S
 	return xy, nil
 }
 
-func (op *Merc) ellipsoidalInverse(xy *core.CoordXY) (*core.CoordLP, error) { /* Ellipsoidal, inverse */
-	lp := &core.CoordLP{Lam: 0.0, Phi: 0.0}
+func (op *Merc) ellipsoidalInverse(xy core.CoordXY) (core.CoordLP, error) { /* Ellipsoidal, inverse */
+	lp := core.CoordLP{Lam: 0.0, Phi: 0.0}
 
 	P := op.System
 	PE := op.System.Ellipsoid
@@ -99,7 +99,7 @@ func (op *Merc) ellipsoidalInverse(xy *core.CoordXY) (*core.CoordLP, error) { /*
 
 	lp.Phi, err = support.Phi2(math.Exp(-xy.Y/P.K0), PE.E)
 	if err != nil {
-		return nil, err
+		return lp, err
 	}
 	if lp.Phi == math.MaxFloat64 {
 		return lp, merror.New(merror.ToleranceCondition)
@@ -108,8 +108,8 @@ func (op *Merc) ellipsoidalInverse(xy *core.CoordXY) (*core.CoordLP, error) { /*
 	return lp, nil
 }
 
-func (op *Merc) sphericalInverse(xy *core.CoordXY) (*core.CoordLP, error) { /* Spheroidal, inverse */
-	lp := &core.CoordLP{Lam: 0.0, Phi: 0.0}
+func (op *Merc) sphericalInverse(xy core.CoordXY) (core.CoordLP, error) { /* Spheroidal, inverse */
+	lp := core.CoordLP{Lam: 0.0, Phi: 0.0}
 
 	P := op.System
 

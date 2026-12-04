@@ -8,6 +8,7 @@
 package proj
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 
@@ -91,6 +92,44 @@ type conversion struct {
 	system     *core.System
 	operation  core.IOperation
 	converter  core.IConvertLPToXY
+
+	// for codes from the registry
+	fwd, inv *Transformer
+}
+
+// errNotSupported is the error Convert and Inverse have always returned
+// for a code they cannot use (geographic codes included).
+var errNotSupported = errors.New("epsg code is not a supported projection")
+
+func newRegistryConversion(dest EPSGCode) (*conversion, error) {
+	dst, err := FromEPSG(int(dest))
+	if err != nil {
+		return nil, errNotSupported
+	}
+	if dst.IsGeographic() {
+		return nil, errNotSupported
+	}
+	src, err := FromEPSG(int(EPSG4326))
+	if err != nil {
+		return nil, err
+	}
+	fwd, err := NewTransformer(src, dst)
+	if err != nil {
+		return nil, err
+	}
+	return &conversion{dest: dest, fwd: fwd, inv: fwd.Inverse()}, nil
+}
+
+func (conv *conversion) transform(t *Transformer, input []float64) ([]float64, error) {
+	if len(input)%2 != 0 {
+		return nil, fmt.Errorf("input array of values must be an even number")
+	}
+	output := make([]float64, len(input))
+	copy(output, input)
+	if err := t.Transform(output); err != nil {
+		return nil, err
+	}
+	return output, nil
 }
 
 var (
@@ -125,22 +164,32 @@ func IsKnownConversionSRID(srid EPSGCode) bool {
 	projStringLock.RLock()
 	defer projStringLock.RUnlock()
 	_, ok := projStrings[srid]
-	return ok
+	if ok {
+		return true
+	}
+	c, err := FromEPSG(int(srid))
+	return err == nil && !c.IsGeographic()
 }
 
 // newConversion creates a conversion object for the destination systems. If
 // such a conversion already exists in the cache, use that.
 func newConversion(dest EPSGCode) (*conversion, error) {
 
+	conv, ok := conversions[dest]
+	if ok {
+		return conv, nil
+	}
+
 	projStringLock.RLock()
 	str, ok := projStrings[dest]
 	projStringLock.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("epsg code is not a supported projection")
-	}
-
-	conv, ok := conversions[dest]
-	if ok {
+		// any CRS of the registry, through a Transformer from WGS 84
+		conv, err := newRegistryConversion(dest)
+		if err != nil {
+			return nil, err
+		}
+		conversions[dest] = conv
 		return conv, nil
 	}
 
@@ -177,6 +226,9 @@ func newConversion(dest EPSGCode) (*conversion, error) {
 // convert performs the projection on the given input points
 func (conv *conversion) convert(input []float64) ([]float64, error) {
 
+	if conv != nil && conv.fwd != nil {
+		return conv.transform(conv.fwd, input)
+	}
 	if conv == nil || conv.converter == nil {
 		return nil, fmt.Errorf("conversion not initialized")
 	}
@@ -206,6 +258,9 @@ func (conv *conversion) convert(input []float64) ([]float64, error) {
 }
 
 func (conv *conversion) inverse(input []float64) ([]float64, error) {
+	if conv != nil && conv.inv != nil {
+		return conv.transform(conv.inv, input)
+	}
 	if conv == nil || conv.converter == nil {
 		return nil, fmt.Errorf("conversion not initialized")
 	}

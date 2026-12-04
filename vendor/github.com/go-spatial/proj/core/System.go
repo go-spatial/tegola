@@ -178,14 +178,8 @@ func ValidateProjStringContents(pl *support.ProjString) error {
 	}
 
 	// explicitly call out stuff we don't support yet
-	if pl.ContainsKey("axis") {
-		return merror.New(merror.UnsupportedProjectionString, "axis")
-	}
 	if pl.ContainsKey("geoidgrids") {
 		return merror.New(merror.UnsupportedProjectionString, "geoidgrids")
-	}
-	if pl.ContainsKey("to_meter") {
-		return merror.New(merror.UnsupportedProjectionString, "to_meter")
 	}
 
 	return nil
@@ -225,8 +219,8 @@ func (sys *System) initialize() error {
 		sys.DatumParams[0] == 0.0 &&
 		sys.DatumParams[1] == 0.0 &&
 		sys.DatumParams[2] == 0.0 &&
-		sys.Ellipsoid.A == 6378137.0 &&
-		math.Abs(sys.Ellipsoid.Es-0.006694379990) < 0.000000000050 {
+		sys.Ellipsoid.AOrig == 6378137.0 &&
+		math.Abs(sys.Ellipsoid.EsOrig-0.006694379990) < 0.000000000050 {
 		/*WGS84/GRS80*/
 		sys.DatumType = DatumTypeWGS84
 	}
@@ -241,7 +235,7 @@ func (sys *System) processDatum() error {
 	datumName, ok := sys.ProjString.GetAsString("datum")
 	if ok {
 
-		datum, ok := support.DatumsTable[datumName]
+		datum, ok := support.LookupDatum(datumName)
 		if !ok {
 			return merror.New(merror.NoSuchDatum)
 		}
@@ -325,23 +319,6 @@ func (sys *System) processEllipsoid() error {
 		return err
 	}
 
-	if ellipsoid == nil {
-		/* Didn't get an ellps, but doesn't need one: Get a free WGS84 */
-		if sys.NeedEllps {
-			return merror.New(merror.ProjectionStringRequiresEllipse)
-		}
-
-		ellipsoid = &Ellipsoid{}
-		ellipsoid.F = 1.0 / 298.257223563
-		ellipsoid.AOrig = 6378137.0
-		ellipsoid.A = 6378137.0
-		ellipsoid.EsOrig = ellipsoid.F * (2 - ellipsoid.F)
-		ellipsoid.Es = ellipsoid.F * (2 - ellipsoid.F)
-	}
-
-	ellipsoid.AOrig = ellipsoid.A
-	ellipsoid.EsOrig = ellipsoid.Es
-
 	err = ellipsoid.doCalcParams(ellipsoid.A, ellipsoid.Es)
 	if err != nil {
 		return err
@@ -352,34 +329,30 @@ func (sys *System) processEllipsoid() error {
 	return nil
 }
 
+// readUnits returns the to-meter and from-meter factors from the +units
+// and +to_meter keys (or +vunits and +vto_meter).
 func (sys *System) readUnits(vertical bool) (float64, float64, error) {
 
 	units := "units"
-	toMeter := "toMeter"
-
-	var to, from float64
+	toMeter := "to_meter"
 
 	if vertical {
 		units = "v" + units
 		toMeter = "v" + toMeter
 	}
 
+	to := 1.0
+
 	name, ok := sys.ProjString.GetAsString(units)
-	var s string
 	if ok {
 		u, ok := support.UnitsTable[name]
 		if !ok {
-			return 0.0, 0.0, merror.New(merror.UnknownUnit)
+			return 0.0, 0.0, merror.New(merror.UnknownUnit, name)
 		}
-		s = u.ToMetersS
+		to = u.ToMeters
 	}
 
-	if sys.ProjString.ContainsKey(toMeter) {
-		s, _ = sys.ProjString.GetAsString(toMeter)
-	}
-
-	if s != "" {
-		var factor float64
+	if s, ok := sys.ProjString.GetAsString(toMeter); ok {
 		var ratio = false
 
 		/* ratio number? */
@@ -401,14 +374,9 @@ func (sys *System) readUnits(vertical bool) (float64, float64, error) {
 		} else {
 			to = factor
 		}
-
-		from = 1.0 / sys.FromMeter
-	} else {
-		to = 1.0
-		from = 1.0
 	}
 
-	return to, from, nil
+	return to, 1.0 / to, nil
 }
 
 func (sys *System) processMisc() error {
@@ -511,6 +479,12 @@ func (sys *System) processMeridian() error {
 		} else {
 			value = name
 		}
+		// decimal degrees (as PROJ writes them, possibly negative), or
+		// DMS
+		if d, err := strconv.ParseFloat(value, 64); err == nil {
+			sys.FromGreenwich = d * support.DegToRad
+			return nil
+		}
 		f, err := support.DMSToR(value)
 		if err != nil {
 			return err
@@ -565,7 +539,7 @@ func (sys *System) processAxis() error {
 
 // GeocentricLatitude converts geographical latitude to geocentric
 // or the other way round if direction = PJ_INV
-func GeocentricLatitude(op *System, direction DirectionType, lp *CoordLP) *CoordLP {
+func GeocentricLatitude(op *System, direction DirectionType, lp CoordLP) CoordLP {
 	/**************************************************************************************
 
 		The conversion involves a call to the tangent function, which goes through the
