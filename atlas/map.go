@@ -336,6 +336,32 @@ func (m Map) encodeMVTTile(ctx context.Context, tile slippy.Tile, params provide
 					}
 				}
 
+				if clipRegion != nil {
+					// a provider may return points outside the tile: the
+					// query box of a layer in another projection is wider
+					// than the tile
+					switch g := geo.(type) {
+					case geom.Point:
+						if !clipRegion.ContainsPoint(g) {
+							return nil
+						}
+					case geom.MultiPoint:
+						in := make(geom.MultiPoint, 0, len(g))
+						for _, pt := range g {
+							if clipRegion.ContainsPoint(pt) {
+								in = append(in, pt)
+							}
+						}
+						geo = in
+					}
+				}
+
+				if isEmpty(geo) {
+					// nothing of the feature is in the tile; a feature
+					// without geometry is not a valid vector tile feature
+					return nil
+				}
+
 				mvtLayer.AddFeatures(mvt.Feature{
 					ID:       &f.ID,
 					Tags:     f.Tags,
@@ -433,3 +459,27 @@ func (m Map) Encode(ctx context.Context, tile slippy.Tile, params provider.Param
 // polygonCleaner makes polygons valid and clips them. Tile coordinates have
 // y pointing down.
 var polygonCleaner = &makevalid.Makevalid{Order: winding.Order{YPositiveDown: true}}
+
+// isEmpty reports whether the geometry has no coordinates.
+func isEmpty(g geom.Geometry) bool {
+	switch g := g.(type) {
+	case nil:
+		return true
+	case geom.MultiPoint:
+		return len(g) == 0
+	case geom.LineString:
+		return len(g) == 0
+	case geom.MultiLineString:
+		for _, ln := range g {
+			if len(ln) != 0 {
+				return false
+			}
+		}
+		return true
+	case geom.Polygon:
+		return len(g) == 0
+	case geom.MultiPolygon:
+		return len(g) == 0
+	}
+	return false
+}

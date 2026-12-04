@@ -53,6 +53,10 @@ var blacklistHeaders = []string{"content-encoding", "content-length", "content-t
 type Config struct {
 	// the tile buffer to use
 	TileBuffer *env.Int `toml:"tile_buffer"`
+	// ProjGrids lists directories holding PROJ datum grids (the proj-data
+	// GeoTIFF files). With them, layers are reprojected with the grid based
+	// datum shifts PROJ would use; without them, with the best grid free one.
+	ProjGrids []env.String `toml:"proj_grids"`
 	// LocationName is the file name or http server that the config was read from.
 	// If this is an empty string, it means that the location was unknown. This is the case if
 	// the Parse() function is used directly.

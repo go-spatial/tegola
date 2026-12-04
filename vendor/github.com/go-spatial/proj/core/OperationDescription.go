@@ -22,8 +22,8 @@ var OperationDescriptionTable = map[string]*OperationDescription{}
 // ConvertLPToXYCreatorFuncType is the type of the function which creates an operation-specific object
 //
 // This kind of function, when executed, creates an operation-specific object
-// which implements IConvertLPToXY.
-type ConvertLPToXYCreatorFuncType func(*System, *OperationDescription) (IConvertLPToXY, error)
+// which implements IAlgorithm.
+type ConvertLPToXYCreatorFuncType func(*System, *OperationDescription) (IAlgorithm, error)
 
 // OperationDescription stores the information about a particular kind of
 // operation. It is populated from each op in the "operations" package

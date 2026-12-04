@@ -28,8 +28,8 @@ func init() {
 	)
 }
 
-type fwdfunc func(aea *Aeqd, lp *core.CoordLP) (*core.CoordXY, error)
-type invfunc func(aea *Aeqd, lp *core.CoordXY) (*core.CoordLP, error)
+type fwdfunc func(aea *Aeqd, lp core.CoordLP) (core.CoordXY, error)
+type invfunc func(aea *Aeqd, lp core.CoordXY) (core.CoordLP, error)
 
 // Aeqd implements core.IOperation and core.ConvertLPToXY
 type Aeqd struct {
@@ -51,7 +51,7 @@ type Aeqd struct {
 }
 
 // NewAeqd is
-func NewAeqd(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewAeqd(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	xxx := &Aeqd{}
 	xxx.System = system
 
@@ -63,20 +63,20 @@ func NewAeqd(system *core.System, desc *core.OperationDescription) (core.IConver
 }
 
 // Forward goes frontwords
-func (aeqd *Aeqd) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
+func (aeqd *Aeqd) Fwd(lp core.CoordLP) (core.CoordXY, error) {
 	return aeqd.fwd(aeqd, lp)
 }
 
 // Inverse goes backwards
-func (aeqd *Aeqd) Inverse(xy *core.CoordXY) (*core.CoordLP, error) {
+func (aeqd *Aeqd) Inv(xy core.CoordXY) (core.CoordLP, error) {
 	return aeqd.inv(aeqd, xy)
 }
 
 //---------------------------------------------------------------------
 
 // Guam elliptical
-func aeqdEGuamFwd(aeqd *Aeqd, lp *core.CoordLP) (*core.CoordXY, error) {
-	xy := &core.CoordXY{0.0, 0.0}
+func aeqdEGuamFwd(aeqd *Aeqd, lp core.CoordLP) (core.CoordXY, error) {
+	xy := core.CoordXY{0.0, 0.0}
 
 	Q := aeqd
 	P := aeqd.System
@@ -95,8 +95,8 @@ func aeqdEGuamFwd(aeqd *Aeqd, lp *core.CoordLP) (*core.CoordXY, error) {
 }
 
 // Guam elliptical
-func aeqdEGuamInv(aeqd *Aeqd, xy *core.CoordXY) (*core.CoordLP, error) {
-	lp := &core.CoordLP{0.0, 0.0}
+func aeqdEGuamInv(aeqd *Aeqd, xy core.CoordXY) (core.CoordLP, error) {
+	lp := core.CoordLP{0.0, 0.0}
 
 	Q := aeqd
 	P := aeqd.System
@@ -122,8 +122,8 @@ func aeqdEGuamInv(aeqd *Aeqd, xy *core.CoordXY) (*core.CoordLP, error) {
 }
 
 // Ellipsoidal, forward
-func aeqdEForward(aeqd *Aeqd, lp *core.CoordLP) (*core.CoordXY, error) {
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
+func aeqdEForward(aeqd *Aeqd, lp core.CoordLP) (core.CoordXY, error) {
+	xy := core.CoordXY{X: 0.0, Y: 0.0}
 
 	Q := aeqd
 	P := aeqd.System
@@ -167,9 +167,9 @@ func aeqdEForward(aeqd *Aeqd, lp *core.CoordLP) (*core.CoordXY, error) {
 }
 
 // Spheroidal, forward
-func aeqdSForward(aeqd *Aeqd, lp *core.CoordLP) (*core.CoordXY, error) {
+func aeqdSForward(aeqd *Aeqd, lp core.CoordLP) (core.CoordXY, error) {
 
-	xy := &core.CoordXY{0.0, 0.0}
+	xy := core.CoordXY{0.0, 0.0}
 
 	Q := aeqd
 	P := aeqd.System
@@ -223,9 +223,9 @@ func aeqdSForward(aeqd *Aeqd, lp *core.CoordLP) (*core.CoordXY, error) {
 }
 
 // Ellipsoidal, inverse
-func aeqdEInverse(aeqd *Aeqd, xy *core.CoordXY) (*core.CoordLP, error) {
+func aeqdEInverse(aeqd *Aeqd, xy core.CoordXY) (core.CoordLP, error) {
 
-	lp := &core.CoordLP{0.0, 0.0}
+	lp := core.CoordLP{0.0, 0.0}
 
 	Q := aeqd
 	P := aeqd.System
@@ -273,9 +273,9 @@ func aeqdEInverse(aeqd *Aeqd, xy *core.CoordXY) (*core.CoordLP, error) {
 }
 
 // Spheroidal, inverse
-func aeqdSInverse(aeqd *Aeqd, xy *core.CoordXY) (*core.CoordLP, error) {
+func aeqdSInverse(aeqd *Aeqd, xy core.CoordXY) (core.CoordLP, error) {
 
-	lp := &core.CoordLP{0.0, 0.0}
+	lp := core.CoordLP{0.0, 0.0}
 
 	Q := aeqd
 	P := aeqd.System

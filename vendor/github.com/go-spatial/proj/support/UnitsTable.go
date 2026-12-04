@@ -30,7 +30,7 @@ var UnitsTable = map[string]*UnitsTableEntry{
 	"fath":   {"fath", "1.8288", "International Fathom", 1.8288},
 	"ch":     {"ch", "20.1168", "International Chain", 20.1168},
 	"link":   {"link", "0.201168", "International Link", 0.201168},
-	"us-in":  {"us-in", "1./39.37", "U.S. Surveyor's Inch", 0.0254},
+	"us-in":  {"us-in", "1./39.37", "U.S. Surveyor's Inch", 1.0 / 39.37},
 	"us-ft":  {"us-ft", "0.304800609601219", "U.S. Surveyor's Foot", 0.304800609601219},
 	"us-yd":  {"us-yd", "0.914401828803658", "U.S. Surveyor's Yard", 0.914401828803658},
 	"us-ch":  {"us-ch", "20.11684023368047", "U.S. Surveyor's Chain", 20.11684023368047},

@@ -46,7 +46,134 @@ In no particular order, these are the conditions we're imposing on ourselves:
 
 # The APIs
 
-There are two APIs at present, helpfully known as "the conversion API" and "the core API".
+There are three APIs: "the transformation API" (any CRS to any CRS), "the conversion API" (from `epsg:4326` to a projected code) and "the core API".
+
+## The Transformation API
+
+This API converts coordinates between any two coordinate reference systems
+(CRSs) of the EPSG and ESRI authorities, or any described by a PROJ string or
+WKT1. It is pure Go (no cgo, no PROJ installation, no data files at run time;
+PROJ's grid files are read when a `GridSource` is given).
+
+```go
+	src, err := proj.Parse("EPSG:4326")  // or proj.FromEPSG(4326)
+	if err != nil {
+		panic(err)
+	}
+	dst, err := proj.Parse("EPSG:2229")  // NAD83 / California zone 5 (ftUS)
+	if err != nil {
+		panic(err)
+	}
+	tr, err := proj.NewTransformer(src, dst)
+	if err != nil {
+		panic(err)
+	}
+
+	xy := []float64{-118.25, 34.05, -117.16, 32.72} // lon, lat, lon, lat, ...
+	if err := tr.Transform(xy); err != nil {
+		// points that failed are NaN; the others are converted
+	}
+	fmt.Printf("%.2f %.2f\n", xy[0], xy[1]) // 6485936.67 1840672.32 (US feet)
+```
+
+The constructors:
+
+```go
+func FromEPSG(code int) (*CRS, error)
+func FromAuthority(auth string, code int) (*CRS, error) // "EPSG" or "ESRI"
+func FromProjString(s string) (*CRS, error)             // "+proj=utm +zone=33 +datum=WGS84"
+func FromWKT(s string) (*CRS, error)                    // WKT1, OGC or Esri flavour
+func Parse(s string) (*CRS, error)                      // any of the above, "EPSG:2229",
+                                                        // "urn:ogc:def:crs:EPSG::2229", "2229"
+func NewTransformer(src, dst *CRS) (*Transformer, error) // grids of DefaultGridSource, none by default
+func NewTransformerWithGrids(src, dst *CRS, grids *GridSource) (*Transformer, error)
+```
+
+Grid files (optional):
+
+```go
+func NewGridSource(dirs ...string) *GridSource // looks grid files up by name in these directories
+func GridSourceFromEnv() *GridSource            // PROJ_DATA (or PROJ_LIB), only when called
+func SetDefaultGridSource(g *GridSource)        // what NewTransformer uses; nil (the default) is no grids
+func DefaultGridSource() *GridSource
+func (g *GridSource) Has(name string) bool
+```
+
+```go
+	proj.SetDefaultGridSource(proj.NewGridSource("/opt/homebrew/share/proj")) // proj-data
+	tr, _ := proj.NewTransformer(nad83, wgs84) // now uses the HPGN grids where they cover the point
+```
+
+And the `Transformer`:
+
+```go
+func (t *Transformer) Transform(xy []float64) error // in place, no allocation
+func (t *Transformer) TransformPoint(x, y float64) (float64, float64, error)
+func (t *Transformer) TransformBounds(b Bounds, densify int) (Bounds, error)
+func (t *Transformer) Inverse() *Transformer
+func (t *Transformer) Accuracy() Accuracy
+func (t *Transformer) Approximate() bool
+func (t *Transformer) OperationAt(x, y float64) (Operation, bool) // which datum operation a point uses
+func (t *Transformer) Grids() *GridSource
+```
+
+Things to know:
+
+* **Axis order is the GIS order:** longitude then latitude, easting then
+  northing, whatever the authority says. The exceptions are the systems whose
+  PROJ definition carries `+axis` (south and west oriented ones such as
+  `EPSG:5513`, Krovak), which keep the directions PROJ gives them.
+* **Geographic coordinates are in degrees**, also for the few systems the
+  authority defines in grads.
+* **Datum shifts are chosen per point by area of use**, as PROJ's
+  `proj_trans` does. Each registry datum carries PROJ's grid-free
+  operations to WGS 84 (null, 3 and 7 parameter Helmerts, each with its
+  area and accuracy), in PROJ's order, and the list PROJ uses with every
+  proj-data grid installed; pairs of datums with a direct operation carry
+  both lists too. For each point the operation whose area holds it with the
+  best accuracy wins (on a tie, the smaller area); when a grid does not
+  cover the point the next best is tried, and after that the first
+  grid-free operation; outside every area, the first one. The last
+  operation used is tried first, so a
+  run of points costs one box test each, and a CRS with a single operation
+  costs nothing extra. An explicit `+towgs84` or WKT `TOWGS84` is used as
+  given; a WKT datum without one that the registry knows gets its list.
+  `OperationAt` says which operation a point uses, `Accuracy().Operations`
+  lists them all. Heights are not carried: points are taken at height 0.
+* **Horizontal grid shifts when a `GridSource` is given** (NADCON, NADCON5,
+  HPGN/HARN, NTv2 such as Canada's, OSTN15 and the other proj-data GeoTIFF
+  grids). With a `GridSource` the Transformer uses the operations PROJ
+  would use with the same grid files installed (those whose files are
+  missing are dropped, as PROJ drops them) and matches `cs2cs` run with
+  those grids. Without one (the default) no grid is read and the results
+  match `cs2cs` with no grid installed; for NAD83 this means the null
+  transformation in the conterminous states, as PROJ without grids. When
+  PROJ would use a grid that is missing, or when a datum is not known in
+  terms of WGS 84 at all, `Accuracy()` says so (`Approximate` is true and
+  `Notes` name the missing grid files). Grids are read lazily, once, by
+  name from the source's directories; nothing is fetched over the network,
+  and no environment variable is read unless `GridSourceFromEnv` is called.
+  Only PROJ's GeoTIFF grids are read (the format of proj-data); vertical
+  grids, deformation models and time-dependent operations are not used.
+* `TransformBounds` densifies the edges (21 points per edge by default), as
+  PROJ's `proj_trans_bounds` does, and handles the antimeridian (`MinX >
+  MaxX`) and poles.
+* `CRS` and `Transformer` values are immutable and safe for concurrent use.
+
+The CRS registry (`internal/registry`) is generated from the PROJ database by
+`go generate` in that directory (it needs PROJ's `projinfo` and `sqlite3`
+installed then, not at run time, and PROJ must see no grid file: point
+`PROJ_DATA` at a directory holding only `proj.db`; the generator refuses to
+run otherwise; `PROJ_GRIDS` names the proj-data directory whose grids give
+the lists with grids) and records the PROJ, EPSG and ESRI versions
+it came from; `EPSG-TERMS.md` gives the EPSG attribution. `COVERAGE.md` lists
+what is and is not covered, and how closely the results match PROJ.
+
+The tests compare against reference data written by PROJ's `cs2cs` (see
+`internal/cmd/genreference`); they do not need PROJ to run. The tests with
+grids read proj-data from `/opt/homebrew/share/proj` (or
+`PROJ_GRID_TEST_DIR`) and skip without it; `testdata/us_noaa_cnhpgn.tif`
+(NOAA, public domain) lets one run everywhere.
 
 ## The Conversion API
 
@@ -71,7 +198,7 @@ If that's what you need to do, then just do this:
 
 Note that the `lonlat` array can contain more than two elements, so that you can project a whole set of points at once.
 
-This API is stable and unlikely to change much. If the projected EPSG code you need is not supported, just let us know.
+This API is stable and unlikely to change much. Any projected EPSG code of the registry can be used (a datum shift from WGS 84 is applied where the target's datum differs; see the Transformation API). The built-in codes and those added with `CustomProjection` keep their own definitions.
 
 
 ## The Core API
@@ -87,7 +214,10 @@ For examples of how to sue the Core API, see the implementation of `proj.Convert
 
 The proj repo contains these packages (directories):
 
-* `proj` (top-level): the Conversion API
+* `proj` (top-level): the Transformation API and the Conversion API
+* `proj/internal/registry`: the embedded EPSG and ESRI CRS table
+* `proj/internal/cmd/genregistry`: builds that table from the PROJ database
+* `proj/internal/cmd/genreference`: writes the `testdata` reference files with PROJ's `cs2cs`
 * `proj/cmd/proj`: the simple `proj` command-line tool
 * `proj/core`: the Core API, representing coordinate systems and conversion operations
 * `proj/gie`: a naive implementation of the PROJ.4 `gie` tool, plus the full set of PROJ.4 test case files

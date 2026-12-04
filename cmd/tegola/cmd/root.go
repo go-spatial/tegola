@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-spatial/cobra"
 	"github.com/go-spatial/tegola/atlas"
+	"github.com/go-spatial/tegola/basic"
 	"github.com/go-spatial/tegola/cmd/internal/register"
 	cachecmd "github.com/go-spatial/tegola/cmd/tegola/cmd/cache"
 	"github.com/go-spatial/tegola/config"
@@ -80,6 +81,16 @@ func initConfig(configFile string, cacheRequired bool, logLevel string) (err err
 	}
 	if err = conf.Validate(); err != nil {
 		return err
+	}
+
+	if len(conf.ProjGrids) > 0 {
+		dirs := make([]string, len(conf.ProjGrids))
+		for i, d := range conf.ProjGrids {
+			dirs[i] = string(d)
+		}
+		if err = basic.SetGridDirs(dirs...); err != nil {
+			return err
+		}
 	}
 
 	// init our providers

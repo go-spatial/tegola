@@ -11,16 +11,19 @@ import (
 	"math"
 )
 
-// Tsfn is to "determine small t"
+// Tsfn is to "determine small t": ts(phi) of Snyder (1987), Eq. (7-10),
+// that is exp(-psi) with psi the isometric latitude.
+//
+// This is the formulation of current PROJ, which is accurate near the
+// poles; PROJ 5 used tan(pi/4 - phi/2) / ((1-e sin)/(1+e sin))^(e/2).
 func Tsfn(phi, sinphi, e float64) float64 {
-	sinphi *= e
-
-	/* avoid zero division, fail gracefully */
-	denominator := 1.0 + sinphi
-	if denominator == 0.0 {
-		return math.MaxFloat64
+	cosphi := math.Cos(phi)
+	// exp(-asinh(tan(phi))) = 1 / (tan(phi) + sec(phi))
+	//                       = cos(phi) / (1 + sin(phi)) good for phi > 0
+	//                       = (1 - sin(phi)) / cos(phi) good for phi < 0
+	f := (1 - sinphi) / cosphi
+	if sinphi > 0 {
+		f = cosphi / (1 + sinphi)
 	}
-
-	return (math.Tan(.5*(PiOverTwo-phi)) /
-		math.Pow((1.-sinphi)/(denominator), .5*e))
+	return math.Exp(e*math.Atanh(e*sinphi)) * f
 }

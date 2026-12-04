@@ -40,7 +40,6 @@ type Aea struct {
 	dd     float64
 	n2     float64
 	rho0   float64
-	rho    float64
 	phi1   float64
 	phi2   float64
 	en     []float64
@@ -48,7 +47,7 @@ type Aea struct {
 }
 
 // NewAea is from PJ_aea.c
-func NewAea(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewAea(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	op := &Aea{
 		isLambert: false,
 	}
@@ -62,7 +61,7 @@ func NewAea(system *core.System, desc *core.OperationDescription) (core.IConvert
 }
 
 // NewLeac is too
-func NewLeac(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewLeac(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	op := &Aea{
 		isLambert: true,
 	}
@@ -164,8 +163,8 @@ func (op *Aea) setup(sys *core.System) error {
 }
 
 // Forward goes frontwords
-func (op *Aea) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
+func (op *Aea) Fwd(lp core.CoordLP) (core.CoordXY, error) {
+	xy := core.CoordXY{X: 0.0, Y: 0.0}
 	Q := op
 	PE := op.System.Ellipsoid
 
@@ -175,33 +174,33 @@ func (op *Aea) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
 	} else {
 		t = Q.n2 * math.Sin(lp.Phi)
 	}
-	Q.rho = Q.c - t
-	if Q.rho < 0. {
+	rho := Q.c - t
+	if rho < 0. {
 		return xy, merror.New(merror.ToleranceCondition)
 	}
-	Q.rho = Q.dd * math.Sqrt(Q.rho)
+	rho = Q.dd * math.Sqrt(rho)
 	lp.Lam *= Q.n
-	xy.X = Q.rho * math.Sin(lp.Lam)
-	xy.Y = Q.rho0 - Q.rho*math.Cos(lp.Lam)
+	xy.X = rho * math.Sin(lp.Lam)
+	xy.Y = Q.rho0 - rho*math.Cos(lp.Lam)
 	return xy, nil
 }
 
 // Inverse goes backwards
-func (op *Aea) Inverse(xy *core.CoordXY) (*core.CoordLP, error) {
+func (op *Aea) Inv(xy core.CoordXY) (core.CoordLP, error) {
 
-	lp := &core.CoordLP{Lam: 0.0, Phi: 0.0}
+	lp := core.CoordLP{Lam: 0.0, Phi: 0.0}
 	Q := op
 	PE := op.System.Ellipsoid
 
 	xy.Y = Q.rho0 - xy.Y
-	Q.rho = math.Hypot(xy.X, xy.Y)
-	if Q.rho != 0.0 {
+	rho := math.Hypot(xy.X, xy.Y)
+	if rho != 0.0 {
 		if Q.n < 0. {
-			Q.rho = -Q.rho
+			rho = -rho
 			xy.X = -xy.X
 			xy.Y = -xy.Y
 		}
-		lp.Phi = Q.rho / Q.dd
+		lp.Phi = rho / Q.dd
 		if Q.ellips {
 			lp.Phi = (Q.c - lp.Phi*lp.Phi) / Q.n
 			if math.Abs(Q.ec-math.Abs(lp.Phi)) > tol7 {
@@ -265,8 +264,7 @@ func (op *Aea) leacSetup(sys *core.System) error {
 	}
 
 	south := -support.PiOverTwo
-	_, ok = op.System.ProjString.GetAsInt("south")
-	if !ok {
+	if !op.System.ProjString.ContainsKey("south") {
 		south = support.PiOverTwo
 	}
 

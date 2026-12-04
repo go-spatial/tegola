@@ -252,10 +252,12 @@ github.com/go-spatial/geom/planar/makevalid/hitmap
 github.com/go-spatial/geom/planar/triangulate/constrained
 github.com/go-spatial/geom/slippy
 github.com/go-spatial/geom/winding
-# github.com/go-spatial/proj v0.3.0
+# github.com/go-spatial/proj v0.3.1-0.20261204144309-fc23a73ccce6
 ## explicit; go 1.23.4
 github.com/go-spatial/proj
 github.com/go-spatial/proj/core
+github.com/go-spatial/proj/internal/grid
+github.com/go-spatial/proj/internal/registry
 github.com/go-spatial/proj/merror
 github.com/go-spatial/proj/mlog
 github.com/go-spatial/proj/operations

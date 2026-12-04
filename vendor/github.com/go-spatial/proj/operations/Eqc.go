@@ -1,3 +1,10 @@
+// Copyright (C) 2018, Michael P. Gerlek (Flaxen Consulting)
+//
+// Portions of this code were derived from the PROJ.4 software
+// In keeping with the terms of the PROJ.4 project, this software
+// is provided under the MIT-style license in `LICENSE.md` and may
+// additionally be subject to the copyrights of the PROJ.4 authors.
+
 package operations
 
 import (
@@ -5,74 +12,69 @@ import (
 
 	"github.com/go-spatial/proj/core"
 	"github.com/go-spatial/proj/merror"
+	"github.com/go-spatial/proj/support"
 )
 
 func init() {
 	core.RegisterConvertLPToXY("eqc",
 		"Equidistant Cylindrical (Plate Carree)",
-		"\n\tCyl, Sph\n\tlat_ts=[, lat_0=0]",
+		"\n\tCyl, Sph&Ell\n\tlat_ts=[, lat_0=0]",
 		NewEqc,
 	)
 }
 
-// Eqc implements core.IOperation and core.ConvertLPToXY
+// Eqc implements core.IAlgorithm for the equidistant cylindrical
+// projection: the spherical form (EPSG method 1029) and, on an
+// ellipsoid, the ellipsoidal form (EPSG method 1028), as current PROJ.
 type Eqc struct {
 	core.Operation
-	rc float64
+	rc float64   // spherical: cos(lat_ts); ellipsoidal: nu1 cos(lat_ts)
+	m0 float64   // meridional arc at lat_0 (ellipsoidal)
+	en []float64 // meridional arc coefficients (ellipsoidal)
 }
 
 // NewEqc creates a new Plate Carree system
-func NewEqc(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewEqc(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	op := &Eqc{}
 	op.System = system
+	P := system
+	es := P.Ellipsoid.Es
 
-	err := op.eqcSetup(system)
-	if err != nil {
-		return nil, err
+	phi1, _ := getAngle(P.ProjString, "lat_ts")
+	cosPhi1 := math.Cos(phi1)
+	if cosPhi1 <= 0 {
+		return nil, merror.New(merror.LatTSLargerThan90)
+	}
+	if es != 0 {
+		sinPhi1 := math.Sin(phi1)
+		op.rc = cosPhi1 / math.Sqrt(1-es*sinPhi1*sinPhi1)
+		op.en = support.Enfn(es)
+		op.m0 = support.Mlfn(P.Phi0, math.Sin(P.Phi0), math.Cos(P.Phi0), op.en)
+	} else {
+		op.rc = cosPhi1
 	}
 	return op, nil
 }
 
-// Forward goes forewards
-func (op *Eqc) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
-	return op.spheroidalForward(lp)
-}
-
-// Inverse goes backwards
-func (op *Eqc) Inverse(xy *core.CoordXY) (*core.CoordLP, error) {
-	return op.spheroidalReverse(xy)
-}
-
-//---------------------------------------------------------------------
-
-func (op *Eqc) spheroidalForward(lp *core.CoordLP) (*core.CoordXY, error) { /* Ellipsoidal, forward */
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
-
-	P := op.System
-
-	xy.X = op.rc * lp.Lam
-	xy.Y = lp.Phi - P.Phi0
-	return xy, nil
-}
-
-func (op *Eqc) spheroidalReverse(xy *core.CoordXY) (*core.CoordLP, error) { /* Ellipsoidal, inverse */
-	lp := &core.CoordLP{Lam: 0.0, Phi: 0.0}
-
-	P := op.System
-
-	lp.Lam = xy.X / op.rc
-	lp.Phi = xy.Y + P.Phi0
-	return lp, nil
-}
-
-func (op *Eqc) eqcSetup(sys *core.System) error {
-	ps := op.System.ProjString
-
-	latts, _ := ps.GetAsFloat("lat_ts")
-	if math.Cos(latts) <= 0 {
-		return merror.New(merror.LatTSLargerThan90)
+// Fwd goes forward
+func (op *Eqc) Fwd(lp core.CoordLP) (core.CoordXY, error) {
+	if op.en != nil {
+		return core.CoordXY{
+			X: op.rc * lp.Lam,
+			Y: support.Mlfn(lp.Phi, math.Sin(lp.Phi), math.Cos(lp.Phi), op.en) - op.m0,
+		}, nil
 	}
-	op.rc = math.Cos(latts)
+	return core.CoordXY{X: op.rc * lp.Lam, Y: lp.Phi - op.System.Phi0}, nil
+}
 
-	return nil
+// Inv goes backward
+func (op *Eqc) Inv(xy core.CoordXY) (core.CoordLP, error) {
+	if op.en != nil {
+		phi, err := support.InvMlfn(xy.Y+op.m0, op.System.Ellipsoid.Es, op.en)
+		if err != nil {
+			return core.CoordLP{}, err
+		}
+		return core.CoordLP{Lam: xy.X / op.rc, Phi: phi}, nil
+	}
+	return core.CoordLP{Lam: xy.X / op.rc, Phi: xy.Y + op.System.Phi0}, nil
 }

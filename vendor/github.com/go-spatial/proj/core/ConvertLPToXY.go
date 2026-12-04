@@ -31,6 +31,25 @@ type IConvertLPToXY interface {
 	Inverse(*CoordXY) (*CoordLP, error)
 }
 
+// IAlgorithm is implemented by the projection algorithms in the
+// operations package.
+//
+// Fwd and Inv work on a single coordinate, passed and returned by value,
+// so that they do not allocate. They see the coordinates the way the
+// PROJ.4 "fwd" and "inv" functions do: Fwd gets the longitude relative to
+// the central meridian and the latitude, in radians, and returns x and y
+// in units of the semimajor axis, without false easting and northing
+// (unless the algorithm sets System.Right to IOUnitsProjected, in which
+// case it returns metres). Inv is the reverse.
+//
+// Fwd and Inv must not modify the algorithm object: one object is used by
+// many goroutines at once.
+type IAlgorithm interface {
+	IOperation
+	Fwd(lp CoordLP) (CoordXY, error)
+	Inv(xy CoordXY) (CoordLP, error)
+}
+
 // ConvertLPToXY is a specific kind of operation, which satisfies
 // the IConvertLPToXY interfaces.
 //
@@ -40,7 +59,13 @@ type IConvertLPToXY interface {
 // respectively, by calls to forwardPrepare and forwardFinalize.
 type ConvertLPToXY struct {
 	Operation
-	Algorithm IConvertLPToXY
+	Algorithm IAlgorithm
+
+	// axis handling, from System.Axis: output i takes input axisIndex[i]
+	// (0 easting, 1 northing) multiplied by axisSign[i]
+	axisIndex [2]int
+	axisSign  [2]float64
+	axisENU   bool
 }
 
 // NewConvertLPToXY makes a new ConvertLPToXT operation and its associated
@@ -62,60 +87,112 @@ func NewConvertLPToXY(sys *System, desc *OperationDescription) (IOperation, erro
 	}
 	op.Algorithm = obj
 
+	if err := op.setupAxis(); err != nil {
+		return nil, err
+	}
+
 	return op, nil
+}
+
+func (op *ConvertLPToXY) setupAxis() error {
+	axis := op.System.Axis
+	if axis == "" {
+		axis = "enu"
+	}
+	op.axisENU = axis[0] == 'e' && axis[1] == 'n'
+	used := [2]bool{}
+	for i := 0; i < 2; i++ {
+		switch axis[i] {
+		case 'e':
+			op.axisIndex[i], op.axisSign[i] = 0, 1
+		case 'w':
+			op.axisIndex[i], op.axisSign[i] = 0, -1
+		case 'n':
+			op.axisIndex[i], op.axisSign[i] = 1, 1
+		case 's':
+			op.axisIndex[i], op.axisSign[i] = 1, -1
+		default:
+			return merror.New(merror.Axis)
+		}
+		if used[op.axisIndex[i]] {
+			return merror.New(merror.Axis)
+		}
+		used[op.axisIndex[i]] = true
+	}
+	return nil
 }
 
 //---------------------------------------------------------------------
 
 // Forward is the hook-providing entry point to the algorithm.
+//
+// The input is not modified.
 func (op *ConvertLPToXY) Forward(lp *CoordLP) (*CoordXY, error) {
-
-	lp, err := op.forwardPrepare(lp)
+	xy, err := op.Fwd(*lp)
 	if err != nil {
 		return nil, err
 	}
-
-	xy, err := op.Algorithm.Forward(lp)
-	if err != nil {
-		return nil, err
-	}
-
-	xy, err = op.forwardFinalize(xy)
-	if err != nil {
-		return nil, err
-	}
-
-	return xy, err
+	return &xy, nil
 }
 
 // Inverse is the hook-providing entry point to the inverse algorithm.
+//
+// The input is not modified.
 func (op *ConvertLPToXY) Inverse(xy *CoordXY) (*CoordLP, error) {
-
-	xy, err := op.inversePrepare(xy)
+	lp, err := op.Inv(*xy)
 	if err != nil {
 		return nil, err
 	}
-
-	lp, err := op.Algorithm.Inverse(xy)
-	if err != nil {
-		return nil, err
-	}
-
-	lp, err = op.inverseFinalize(lp)
-	if err != nil {
-		return nil, err
-	}
-
-	return lp, err
+	return &lp, nil
 }
 
-// ForwardPrepare is called just before calling Forward()
-func (op *ConvertLPToXY) forwardPrepare(lp *CoordLP) (*CoordLP, error) {
+// Fwd is the allocation-free form of Forward: it converts a geographic
+// coordinate (radians, longitude relative to Greenwich) into a projected
+// one (in the units of the system, with false easting and northing and
+// axis order applied). It is safe for concurrent use.
+func (op *ConvertLPToXY) Fwd(lp CoordLP) (CoordXY, error) {
+	lp, err := op.forwardPrepare(lp)
+	if err != nil {
+		return CoordXY{}, err
+	}
+
+	xy, err := op.Algorithm.Fwd(lp)
+	if err != nil {
+		return CoordXY{}, err
+	}
+	if xy.X == math.MaxFloat64 || math.IsInf(xy.X, 0) || math.IsNaN(xy.X) || math.IsNaN(xy.Y) {
+		return CoordXY{}, errCoordinate
+	}
+
+	return op.forwardFinalize(xy), nil
+}
+
+// Inv is the allocation-free form of Inverse. It is safe for concurrent
+// use.
+func (op *ConvertLPToXY) Inv(xy CoordXY) (CoordLP, error) {
+	xy, err := op.inversePrepare(xy)
+	if err != nil {
+		return CoordLP{}, err
+	}
+
+	lp, err := op.Algorithm.Inv(xy)
+	if err != nil {
+		return CoordLP{}, err
+	}
+	if lp.Lam == math.MaxFloat64 || math.IsInf(lp.Lam, 0) || math.IsNaN(lp.Lam) || math.IsNaN(lp.Phi) {
+		return CoordLP{}, errCoordinate
+	}
+
+	return op.inverseFinalize(lp), nil
+}
+
+// forwardPrepare is called just before calling Fwd()
+func (op *ConvertLPToXY) forwardPrepare(lp CoordLP) (CoordLP, error) {
 
 	sys := op.System
 
-	if math.MaxFloat64 == lp.Lam {
-		return nil, merror.New(merror.CoordinateError)
+	if math.MaxFloat64 == lp.Lam || math.IsNaN(lp.Lam) || math.IsNaN(lp.Phi) {
+		return lp, errCoordinate
 	}
 
 	/* Check validity of angular input coordinates */
@@ -129,7 +206,7 @@ func (op *ConvertLPToXY) forwardPrepare(lp *CoordLP) (*CoordLP, error) {
 			t = lp.Phi - support.PiOverTwo
 		}
 		if t > epsLat || lp.Lam > 10 || lp.Lam < -10 {
-			return nil, merror.New(merror.LatOrLonExceededLimit)
+			return lp, errLatOrLon
 		}
 
 		/* Clamp latitude to -90..90 degree range */
@@ -150,10 +227,6 @@ func (op *ConvertLPToXY) forwardPrepare(lp *CoordLP) (*CoordLP, error) {
 			lp.Lam = support.Adjlon(lp.Lam)
 		}
 
-		if lp.Lam == math.MaxFloat64 {
-			return lp, nil
-		}
-
 		/* Distance from central meridian, taking system zero meridian into account */
 		lp.Lam = (lp.Lam - sys.FromGreenwich) - sys.Lam0
 
@@ -161,15 +234,13 @@ func (op *ConvertLPToXY) forwardPrepare(lp *CoordLP) (*CoordLP, error) {
 		if !sys.Over {
 			lp.Lam = support.Adjlon(lp.Lam)
 		}
-
-		return lp, nil
 	}
 
 	return lp, nil
 }
 
-// ForwardFinalize is called just after calling Forward()
-func (op *ConvertLPToXY) forwardFinalize(coo *CoordXY) (*CoordXY, error) {
+// forwardFinalize is called just after calling Fwd()
+func (op *ConvertLPToXY) forwardFinalize(coo CoordXY) CoordXY {
 
 	sys := op.System
 
@@ -183,25 +254,36 @@ func (op *ConvertLPToXY) forwardFinalize(coo *CoordXY) (*CoordXY, error) {
 		coo.Y *= sys.Ellipsoid.A
 		fallthrough
 
-	/* Falls through */ /* (<-- GCC warning silencer) */
 	/* to continue processing in common with PJ_IO_UNITS_PROJECTED */
 	case IOUnitsProjected:
 		coo.X = sys.FromMeter * (coo.X + sys.X0)
 		coo.Y = sys.FromMeter * (coo.Y + sys.Y0)
-		///////////////////coo.Z = sys.VFromMeter * (coo.Z + sys.Z0)
-
 	}
 
-	return coo, nil
+	if !op.axisENU {
+		v := [2]float64{coo.X, coo.Y}
+		coo.X = op.axisSign[0] * v[op.axisIndex[0]]
+		coo.Y = op.axisSign[1] * v[op.axisIndex[1]]
+	}
+
+	return coo
 }
 
-// InversePrepare is called just before calling Inverse()
-func (op *ConvertLPToXY) inversePrepare(coo *CoordXY) (*CoordXY, error) {
+// inversePrepare is called just before calling Inv()
+func (op *ConvertLPToXY) inversePrepare(coo CoordXY) (CoordXY, error) {
 
 	sys := op.System
 
-	if coo.X == math.MaxFloat64 {
-		return nil, merror.New(merror.InvalidXOrY)
+	if coo.X == math.MaxFloat64 || math.IsNaN(coo.X) || math.IsNaN(coo.Y) ||
+		math.IsInf(coo.X, 0) || math.IsInf(coo.Y, 0) {
+		return coo, errInvalidXY
+	}
+
+	if !op.axisENU {
+		var v [2]float64
+		v[op.axisIndex[0]] = op.axisSign[0] * coo.X
+		v[op.axisIndex[1]] = op.axisSign[1] * coo.Y
+		coo.X, coo.Y = v[0], v[1]
 	}
 
 	/* Handle remaining possible input types */
@@ -238,14 +320,14 @@ func (op *ConvertLPToXY) inversePrepare(coo *CoordXY) (*CoordXY, error) {
 	return coo, nil
 }
 
-// InverseFinalize is called just after calling Inverse()
-func (op *ConvertLPToXY) inverseFinalize(coo *CoordLP) (*CoordLP, error) {
+// inverseFinalize is called just after calling Inv()
+func (op *ConvertLPToXY) inverseFinalize(coo CoordLP) CoordLP {
 
 	sys := op.System
 
 	// if left is not in radians return the value as is.
 	if sys.Left != IOUnitsAngular {
-		return coo, nil
+		return coo
 	}
 
 	if sys.Right != IOUnitsAngular {
@@ -256,10 +338,6 @@ func (op *ConvertLPToXY) inverseFinalize(coo *CoordLP) (*CoordLP, error) {
 		if !sys.Over {
 			coo.Lam = support.Adjlon(coo.Lam)
 		}
-
-		if coo.Lam == math.MaxFloat64 {
-			return coo, nil
-		}
 	}
 
 	/* If input latitude was geocentrical, convert back to geocentrical */
@@ -267,5 +345,14 @@ func (op *ConvertLPToXY) inverseFinalize(coo *CoordLP) (*CoordLP, error) {
 		coo = GeocentricLatitude(sys, DirectionForward, coo)
 	}
 
-	return coo, nil
+	return coo
 }
+
+// Errors returned for a single coordinate. They are package-level values,
+// so a coordinate that cannot be converted costs neither an allocation nor
+// a log line (merror.New logs).
+var (
+	errCoordinate error = merror.Error{Message: merror.CoordinateError}
+	errLatOrLon   error = merror.Error{Message: merror.LatOrLonExceededLimit}
+	errInvalidXY  error = merror.Error{Message: merror.InvalidXOrY}
+)

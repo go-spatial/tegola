@@ -18,6 +18,7 @@ import (
 
 	"github.com/go-spatial/geom"
 	"github.com/go-spatial/tegola"
+	"github.com/go-spatial/tegola/basic"
 	"github.com/go-spatial/tegola/dict"
 	"github.com/go-spatial/tegola/internal/log"
 	"github.com/go-spatial/tegola/provider"
@@ -391,6 +392,7 @@ func NewTileProvider(config dict.Dicter, maps []provider.Map) (provider.Tiler, e
 			layer.idFieldname = DefaultIDFieldName
 		}
 
+		registerCRS(db, layer.name, layer.srid)
 		p.layers[layer.name] = layer
 	}
 
@@ -416,4 +418,21 @@ func Cleanup() {
 	}
 
 	providers = make([]Provider, 0)
+}
+
+// registerCRS makes the layer's coordinate reference system known to the
+// reprojection code. An SRID that is not an EPSG or Esri code is defined from
+// the GeoPackage's own gpkg_spatial_ref_sys row.
+func registerCRS(db *sql.DB, layer string, srid uint64) {
+	if srid == 0 || basic.KnownSRID(srid) {
+		return
+	}
+	var def sql.NullString
+	err := db.QueryRow("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id = ?", srid).Scan(&def)
+	if err == nil {
+		err = basic.RegisterCRS(srid, def.String)
+	}
+	if err != nil {
+		log.Warnf("layer %v: no usable definition of srid %v, its features can not be reprojected: %v", layer, srid, err)
+	}
 }

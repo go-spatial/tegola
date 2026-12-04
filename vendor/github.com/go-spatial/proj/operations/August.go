@@ -29,7 +29,7 @@ type August struct {
 const m = 1.333333333333333
 
 // NewAugust returns a new August
-func NewAugust(system *core.System, desc *core.OperationDescription) (core.IConvertLPToXY, error) {
+func NewAugust(system *core.System, desc *core.OperationDescription) (core.IAlgorithm, error) {
 	op := &August{}
 	op.System = system
 
@@ -40,8 +40,8 @@ func NewAugust(system *core.System, desc *core.OperationDescription) (core.IConv
 }
 
 // Forward goes forewards
-func (op *August) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
-	xy := &core.CoordXY{X: 0.0, Y: 0.0}
+func (op *August) Fwd(lp core.CoordLP) (core.CoordXY, error) {
+	xy := core.CoordXY{X: 0.0, Y: 0.0}
 
 	var t, c1, c, x1, x12, y1, y12 float64
 
@@ -60,6 +60,6 @@ func (op *August) Forward(lp *core.CoordLP) (*core.CoordXY, error) {
 }
 
 // Inverse is not allowed
-func (*August) Inverse(*core.CoordXY) (*core.CoordLP, error) {
+func (*August) Inv(core.CoordXY) (core.CoordLP, error) {
 	panic("no such conversion")
 }
