@@ -87,17 +87,11 @@ func (p *Provider) TileFeatures(ctx context.Context, layer string, tile provider
 	// TODO(arolek): reimplement once the geom package has reprojection
 	// check if the SRID of the layer differs from that of the tile. tileSRID is assumed to always be WebMercator
 	if pLayer.srid != tileSRID {
-		minGeo, err := basic.FromWebMercator(pLayer.srid, geom.Point{tileBBox.MinX(), tileBBox.MinY()})
+		ext, err := basic.TransformExtent(tileSRID, pLayer.srid, tileBBox)
 		if err != nil {
-			return fmt.Errorf("error converting point: %v ", err)
+			return fmt.Errorf("error converting tile extent: %w", err)
 		}
-
-		maxGeo, err := basic.FromWebMercator(pLayer.srid, geom.Point{tileBBox.MaxX(), tileBBox.MaxY()})
-		if err != nil {
-			return fmt.Errorf("error converting point: %v ", err)
-		}
-
-		tileBBox = geom.NewExtent(minGeo.(geom.Point), maxGeo.(geom.Point))
+		tileBBox = ext
 	}
 
 	var qtext string
