@@ -15,7 +15,9 @@ import (
 
 	"github.com/go-spatial/geom"
 	"github.com/go-spatial/geom/encoding/mvt"
+	"github.com/go-spatial/geom/planar/makevalid"
 	"github.com/go-spatial/geom/slippy"
+	"github.com/go-spatial/geom/winding"
 	"github.com/go-spatial/tegola"
 	"github.com/go-spatial/tegola/basic"
 	"github.com/go-spatial/tegola/dict"
@@ -293,24 +295,45 @@ func (m Map) encodeMVTTile(ctx context.Context, tile slippy.Tile, params provide
 				ext, _ := ptile.Extent()
 				geo = mvt.PrepareGeo(geo, ext, float64(mvt.DefaultExtent))
 
-				// TODO: remove this geom conversion step once the validate function uses geom types
-				sg, err = convert.ToTegola(geo)
-				if err != nil {
-					return err
-				}
-
-				if !l.DontClean {
-					tegolaGeo, err = validate.CleanGeometry(ctx, sg, clipRegion)
-					if err != nil {
-						return fmt.Errorf("err making geometry valid: %w", err)
+				switch geo.(type) {
+				case geom.Polygon, geom.MultiPolygon:
+					// polygons are made valid and clipped by geom's makevalid,
+					// which works on a constrained Delaunay triangulation of
+					// the rings and the clip region
+					if !l.DontClean {
+						geo, _, err = polygonCleaner.Makevalid(ctx, geo, clipRegion)
+						if err != nil {
+							return fmt.Errorf("err making geometry valid: %w", err)
+						}
+						if mp, ok := geo.(*geom.MultiPolygon); ok {
+							if mp == nil || len(*mp) == 0 {
+								// nothing of the polygon is in the tile
+								return nil
+							}
+							geo = *mp
+						}
 					}
-				} else {
-					tegolaGeo = sg
-				}
 
-				geo, err = convert.ToGeom(tegolaGeo)
-				if err != nil {
-					return nil
+				default:
+					// TODO: remove this geom conversion step once the validate function uses geom types
+					sg, err = convert.ToTegola(geo)
+					if err != nil {
+						return err
+					}
+
+					if !l.DontClean {
+						tegolaGeo, err = validate.CleanGeometry(ctx, sg, clipRegion)
+						if err != nil {
+							return fmt.Errorf("err making geometry valid: %w", err)
+						}
+					} else {
+						tegolaGeo = sg
+					}
+
+					geo, err = convert.ToGeom(tegolaGeo)
+					if err != nil {
+						return nil
+					}
 				}
 
 				mvtLayer.AddFeatures(mvt.Feature{
@@ -406,3 +429,7 @@ func (m Map) Encode(ctx context.Context, tile slippy.Tile, params provider.Param
 	// return encoded, gzipped tile
 	return gzipBuf.Bytes(), nil
 }
+
+// polygonCleaner makes polygons valid and clips them. Tile coordinates have
+// y pointing down.
+var polygonCleaner = &makevalid.Makevalid{Order: winding.Order{YPositiveDown: true}}
