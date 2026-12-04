@@ -9,8 +9,11 @@ import (
 // forward error bound (the stage A bounds of Shewchuk, "Adaptive Precision
 // Floating-Point Arithmetic and Fast Robust Geometric Predicates", 1997).
 // When the result is smaller than the bound the sign is not trustworthy and
-// the determinant is evaluated again with rational arithmetic, which is exact
-// for every finite float64 input.
+// the determinant is evaluated again exactly: in int64 when the coordinates
+// are whole numbers of moderate size (tile coordinates are, and on a grid
+// collinear and cocircular points are common, so this is the usual case
+// there), and otherwise in big integers after scaling every coordinate by the
+// same power of two, which is exact for every finite float64 input.
 
 const (
 	epsilon         = 1.0 / (1 << 53)
@@ -92,24 +95,99 @@ func ratSub(a, b float64) *big.Rat { return new(big.Rat).Sub(rat(a), rat(b)) }
 func ratMul(a, b *big.Rat) *big.Rat { return new(big.Rat).Mul(a, b) }
 
 func orientExact(a, b, c [2]float64) int {
-	l := ratMul(ratSub(a[0], c[0]), ratSub(b[1], c[1]))
-	r := ratMul(ratSub(a[1], c[1]), ratSub(b[0], c[0]))
+	if v, ok := wholes(1<<30, a[0], a[1], b[0], b[1], c[0], c[1]); ok {
+		// differences below 2^31, products below 2^62
+		l := (v[0] - v[4]) * (v[3] - v[5])
+		r := (v[1] - v[5]) * (v[2] - v[4])
+		switch {
+		case l > r:
+			return 1
+		case l < r:
+			return -1
+		}
+		return 0
+	}
+	v := scaled(a[0], a[1], b[0], b[1], c[0], c[1])
+	l := intMul(intSub(&v[0], &v[4]), intSub(&v[3], &v[5]))
+	r := intMul(intSub(&v[1], &v[5]), intSub(&v[2], &v[4]))
 	return l.Cmp(r)
 }
 
 func inCircleExact(a, b, c, d [2]float64) int {
-	adx, ady := ratSub(a[0], d[0]), ratSub(a[1], d[1])
-	bdx, bdy := ratSub(b[0], d[0]), ratSub(b[1], d[1])
-	cdx, cdy := ratSub(c[0], d[0]), ratSub(c[1], d[1])
+	if v, ok := wholes(1<<13, a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]); ok {
+		// differences below 2^14, lifts and cross products below 2^29,
+		// their products below 2^58 and the sum of three below 2^60
+		adx, ady := v[0]-v[6], v[1]-v[7]
+		bdx, bdy := v[2]-v[6], v[3]-v[7]
+		cdx, cdy := v[4]-v[6], v[5]-v[7]
+		det := (adx*adx+ady*ady)*(bdx*cdy-cdx*bdy) +
+			(bdx*bdx+bdy*bdy)*(cdx*ady-adx*cdy) +
+			(cdx*cdx+cdy*cdy)*(adx*bdy-bdx*ady)
+		switch {
+		case det > 0:
+			return 1
+		case det < 0:
+			return -1
+		}
+		return 0
+	}
+	v := scaled(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1])
+	adx, ady := intSub(&v[0], &v[6]), intSub(&v[1], &v[7])
+	bdx, bdy := intSub(&v[2], &v[6]), intSub(&v[3], &v[7])
+	cdx, cdy := intSub(&v[4], &v[6]), intSub(&v[5], &v[7])
 
-	lift := func(x, y *big.Rat) *big.Rat { return new(big.Rat).Add(ratMul(x, x), ratMul(y, y)) }
-	cross := func(x1, y1, x2, y2 *big.Rat) *big.Rat { return new(big.Rat).Sub(ratMul(x1, y2), ratMul(x2, y1)) }
+	lift := func(x, y *big.Int) *big.Int { return new(big.Int).Add(intMul(x, x), intMul(y, y)) }
+	cross := func(x1, y1, x2, y2 *big.Int) *big.Int { return new(big.Int).Sub(intMul(x1, y2), intMul(x2, y1)) }
 
-	det := ratMul(lift(adx, ady), cross(bdx, bdy, cdx, cdy))
-	det.Add(det, ratMul(lift(bdx, bdy), cross(cdx, cdy, adx, ady)))
-	det.Add(det, ratMul(lift(cdx, cdy), cross(adx, ady, bdx, bdy)))
+	det := intMul(lift(adx, ady), cross(bdx, bdy, cdx, cdy))
+	det.Add(det, intMul(lift(bdx, bdy), cross(cdx, cdy, adx, ady)))
+	det.Add(det, intMul(lift(cdx, cdy), cross(adx, ady, bdx, bdy)))
 	return det.Sign()
 }
+
+// wholes returns the values as int64 if every one of them is a whole number
+// with a magnitude below limit.
+func wholes(limit float64, vals ...float64) (v [8]int64, ok bool) {
+	for i, f := range vals {
+		if f != math.Trunc(f) || f >= limit || f <= -limit {
+			return v, false
+		}
+		v[i] = int64(f)
+	}
+	return v, true
+}
+
+// scaled returns the values multiplied by one power of two that makes all of
+// them whole numbers. Signs of determinants of the results are the signs of
+// the determinants of the values.
+func scaled(vals ...float64) (v [8]big.Int) {
+	var mant [8]int64
+	var exp [8]int
+	minExp, any := 0, false
+	for i, f := range vals {
+		if f == 0 {
+			continue
+		}
+		frac, e := math.Frexp(f)
+		// frac * 2^53 is a whole number for every finite float64
+		mant[i], exp[i] = int64(frac*(1<<53)), e-53
+		if !any || exp[i] < minExp {
+			minExp, any = exp[i], true
+		}
+	}
+	for i := range vals {
+		if mant[i] == 0 {
+			continue
+		}
+		v[i].SetInt64(mant[i])
+		v[i].Lsh(&v[i], uint(exp[i]-minExp))
+	}
+	return v
+}
+
+func intSub(a, b *big.Int) *big.Int { return new(big.Int).Sub(a, b) }
+
+func intMul(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) }
 
 // intersection returns the point where the lines through a1, a2 and b1, b2
 // meet, computed exactly and then rounded to the nearest float64. ok is false
