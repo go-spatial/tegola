@@ -14,7 +14,7 @@ require (
 	github.com/gdey/tbltest v0.0.0-20170331191646-af8abc47b052
 	github.com/go-spatial/cobra v0.0.3-0.20181105183926-68194e4fbcc6
 	github.com/go-spatial/fgdb v0.0.0-20261204150217-505d4420cc81
-	github.com/go-spatial/geom v0.1.1-0.20261204180050-d63bb5b0396c
+	github.com/go-spatial/geom v0.1.1-0.20261204190205-91d4168e2721
 	github.com/go-spatial/proj v0.3.1-0.20261204144309-fc23a73ccce6
 	github.com/go-test/deep v1.1.1
 	github.com/golang/protobuf v1.5.4
