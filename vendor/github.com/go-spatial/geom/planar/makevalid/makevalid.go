@@ -164,6 +164,46 @@ func unique(segs []geom.Line) {
 }
 
 func (mv *Makevalid) makevalidPolygon(ctx context.Context, clipbox *geom.Extent, multipolygon *geom.MultiPolygon) (*geom.MultiPolygon, error) {
+	if clipbox != nil {
+		// leave out what is far from the box, so that the cost follows what
+		// is in the box and not the size of the geometry
+		trimmed := trimToBox(*multipolygon, clipbox)
+		multipolygon = &trimmed
+	}
+	if !alwaysTriangulate {
+		// points that do not change the inside (repeats, points on a
+		// straight side, spikes) are common on a grid and are what makes
+		// most small geometries there invalid
+		cleaned := cleanRings(*multipolygon)
+		multipolygon = &cleaned
+		// most geometries are small, in the box and valid already: those
+		// are returned as they are, without a triangulation
+		switch quickLook(*multipolygon, clipbox) {
+		case quickEmpty:
+			return nil, nil
+		case quickInBox:
+			if plainlyValid(*multipolygon) {
+				outer := -1
+				if mv.Order.YPositiveDown {
+					outer = 1
+				}
+				mplygs := oriented(*multipolygon, outer)
+				return &mplygs, nil
+			}
+			if len(*multipolygon) == 1 && len((*multipolygon)[0]) == 1 {
+				outer := -1
+				if mv.Order.YPositiveDown {
+					outer = 1
+				}
+				if mplygs, ok := unpinched((*multipolygon)[0][0], outer); ok {
+					if len(mplygs) == 0 {
+						return nil, nil
+					}
+					return &mplygs, nil
+				}
+			}
+		}
+	}
 	hm, err := hitmap.NewFromPolygons(nil, (*multipolygon)...)
 	if err != nil {
 		return nil, err

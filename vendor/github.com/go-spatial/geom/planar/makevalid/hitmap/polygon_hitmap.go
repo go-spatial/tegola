@@ -3,7 +3,6 @@ package hitmap
 import (
 	"log"
 	"math"
-	"sort"
 
 	"github.com/go-spatial/geom/encoding/wkt"
 
@@ -17,8 +16,6 @@ type PolygonHM struct {
 	// clipBox this is going to be either the clipping area or the bouding box of all the rings.
 	// This allows us to quickly determine if a point is outside the set of rings.
 	clipBox *geom.Extent
-	// These are the rings
-	rings []*Ring
 	// plys are the polygons as given: outer ring first, then holes
 	plys [][][][2]float64
 }
@@ -53,43 +50,12 @@ func NewFromPolygons(clipbox *geom.Extent, plys ...[][][2]float64) (*PolygonHM, 
 		}
 	}
 
-	for i := range plys {
-		if len(plys[i]) == 0 {
-			continue
-		}
-		{
-			if len(plys[i][0]) == 0 {
-				continue
+	if clipbox == nil {
+		// the bounding box of all the rings
+		for i := range plys {
+			for j := range plys[i] {
+				hm.clipBox.AddPoints(plys[i][j]...)
 			}
-			ring := NewRing(plys[i][0], planar.Inside)
-			if clipbox == nil {
-				// add to the bb of ring to the hm clipbox
-				hm.clipBox.Add(ring)
-			}
-			hm.rings = append(hm.rings, ring)
-		}
-		if len(plys[i]) <= 1 {
-			continue
-		}
-		for j := range plys[i][1:] {
-			if len(plys[i][j+1]) == 0 {
-				// Empty cutout skip
-				continue
-			}
-			// plys we assume the first ring is inside, and all other rings are outside.
-			ring := NewRing(plys[i][j+1], planar.Outside)
-			if clipbox == nil {
-				// add to the bb of ring to the hm clipbox
-				hm.clipBox.Add(ring)
-			}
-			hm.rings = append(hm.rings, ring)
-		}
-	}
-	sort.Sort(bySmallestBBArea(hm.rings))
-	if debug {
-		log.Printf("The Rings are as follows: %v", len(hm.rings))
-		for i, r := range hm.rings {
-			log.Printf("\t% 5v : { Area: %v Label %v }", i, r.r.Extent().Area(), r.Label)
 		}
 	}
 	return hm, nil
