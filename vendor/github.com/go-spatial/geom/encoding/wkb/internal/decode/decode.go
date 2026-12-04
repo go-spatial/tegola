@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
+	"sync"
 
 	"github.com/go-spatial/geom"
 	"github.com/go-spatial/geom/encoding/wkb/internal/consts"
@@ -24,7 +26,7 @@ func (e ErrInvalidType) Error() string {
 }
 
 func ByteOrderType(r io.Reader) (byteOrder binary.ByteOrder, typ uint32, err error) {
-	var bom = make([]byte, 1, 1)
+	var bom = make([]byte, 1)
 	// the bom is the first byte
 	if _, err = r.Read(bom); err != nil {
 		return byteOrder, typ, err
@@ -43,6 +45,11 @@ func ByteOrderType(r io.Reader) (byteOrder binary.ByteOrder, typ uint32, err err
 	// Reading the type which is 4 bytes
 	err = binary.Read(r, byteOrder, &typ)
 	return byteOrder, typ, err
+}
+
+func SRID(r io.Reader, bom binary.ByteOrder) (srid uint32, err error) {
+	err = binary.Read(r, bom, &srid)
+	return srid, err
 }
 
 func Point(r io.Reader, bom binary.ByteOrder) (pt geom.Point, err error) {
@@ -79,13 +86,43 @@ func LineString(r io.Reader, bom binary.ByteOrder) (ln geom.LineString, err erro
 	if err = binary.Read(r, bom, &num); err != nil {
 		return ln, err
 	}
-	ln = make([][2]float64, num)
-	for i := range ln {
-		if err = binary.Read(r, bom, &ln[i]); err != nil {
-			return ln, err
-		}
+	if ln, err = points(r, bom, num); err != nil {
+		return ln, err
 	}
 	return ln, err
+}
+
+// points reads num points. It reads the bytes in blocks and decodes them
+// directly: binary.Read on each point goes through reflection and was most of
+// the time of decoding a geometry.
+// pointBlock is the number of points read at a time.
+const pointBlock = 1024
+
+var pointBlocks = sync.Pool{New: func() any { return new([pointBlock * 16]byte) }}
+
+func points(r io.Reader, bom binary.ByteOrder, num uint32) ([][2]float64, error) {
+	// the buffer is handed to the reader, so it would be allocated anew
+	// for every ring if it were a local
+	buf := pointBlocks.Get().(*[pointBlock * 16]byte)
+	defer pointBlocks.Put(buf)
+	// the count comes from the data: grow as points arrive, so that a bad
+	// count cannot ask for all the memory there is
+	pts := make([][2]float64, 0, min(num, 1<<16))
+	for left := int(num); left > 0; {
+		n := min(left, pointBlock)
+		b := buf[:n*16]
+		if _, err := io.ReadFull(r, b); err != nil {
+			return pts, err
+		}
+		for i := 0; i < n; i++ {
+			pts = append(pts, [2]float64{
+				math.Float64frombits(bom.Uint64(b[i*16:])),
+				math.Float64frombits(bom.Uint64(b[i*16+8:])),
+			})
+		}
+		left -= n
+	}
+	return pts, nil
 }
 
 func MultiLineString(r io.Reader, bom binary.ByteOrder) (lns geom.MultiLineString, err error) {
@@ -114,11 +151,8 @@ func LinerRing(r io.Reader, bom binary.ByteOrder) (rn [][2]float64, err error) {
 	if err = binary.Read(r, bom, &num); err != nil {
 		return rn, err
 	}
-	rn = make([][2]float64, num)
-	for i := range rn {
-		if err = binary.Read(r, bom, &rn[i]); err != nil {
-			return rn, err
-		}
+	if rn, err = points(r, bom, num); err != nil {
+		return rn, err
 	}
 	if num > 1 {
 		// Remove the last point if it is the same.

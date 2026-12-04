@@ -37,6 +37,7 @@ func (l *Layer) VTileLayer(ctx context.Context) (*vectorTile.Tile_Layer, error) 
 	}
 
 	valmap := valMapToVTileValue(vmap)
+	ix := newTagIndex(kmap, vmap)
 
 	var features = make([]*vectorTile.Tile_Feature, 0, len(l.features))
 	for _, f := range l.features {
@@ -45,7 +46,7 @@ func (l *Layer) VTileLayer(ctx context.Context) (*vectorTile.Tile_Layer, error) 
 			return nil, err
 		}
 
-		vtf, err := f.VTileFeature(ctx, kmap, vmap)
+		vtf, err := f.vTileFeature(ctx, ix)
 		if err != nil {
 			switch err {
 			case context.Canceled:
@@ -106,13 +107,9 @@ func (l *Layer) Features() (f []Feature) {
 // AddFeatures will add one or more Features to the Layer
 // per the spec features SHOULD have unique ids but it's not required
 func (l *Layer) AddFeatures(features ...Feature) {
-	// pre allocate memory
-	b := make([]Feature, len(l.features)+len(features))
-
-	copy(b, l.features)
-	copy(b[len(l.features):], features)
-
-	l.features = b
+	// append grows the slice geometrically; allocating an exact copy on
+	// every call made adding n features one at a time cost n*n
+	l.features = append(l.features, features...)
 }
 
 // RemoveFeature allows you to remove one or more features, with the provided indexes.
