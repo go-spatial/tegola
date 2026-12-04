@@ -188,7 +188,8 @@ func decodeLineString(buf []uint32) (geom.Geometry, error) {
 
 	switch len(ret) {
 	case 0:
-		panic("unreachable")
+		// a feature without commands; not valid, but tiles in the wild have them
+		return geom.LineString{}, nil
 	case 1:
 		return geom.LineString(ret[0]), nil
 	default:

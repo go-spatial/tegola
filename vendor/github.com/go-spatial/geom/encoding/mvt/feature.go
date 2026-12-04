@@ -68,10 +68,14 @@ func NewFeatures(geo geom.Geometry, tags map[string]interface{}) (f []Feature) {
 
 // VTileFeature will return a vectorTile.Feature that would represent the Feature
 func (f *Feature) VTileFeature(ctx context.Context, keys []string, vals []interface{}) (tf *vectorTile.Tile_Feature, err error) {
+	return f.vTileFeature(ctx, newTagIndex(keys, vals))
+}
+
+func (f *Feature) vTileFeature(ctx context.Context, ix *tagIndex) (tf *vectorTile.Tile_Feature, err error) {
 	tf = new(vectorTile.Tile_Feature)
 	tf.Id = f.ID
 
-	if tf.Tags, err = keyvalTagsMap(keys, vals, f); err != nil {
+	if tf.Tags, err = ix.tags(f); err != nil {
 		return tf, err
 	}
 
@@ -358,217 +362,28 @@ func encodeGeometry(ctx context.Context, geometry geom.Geometry) (g []uint32, vt
 // keys and values, and then each feature contains a vector map to these two. This is an
 // intermediate data structure to help with the construction of the three mappings.
 func keyvalMapsFromFeatures(features []Feature) (keyMap []string, valMap []interface{}, err error) {
-	var didFind bool
+	keys := map[string]struct{}{}
+	vals := map[interface{}]struct{}{}
 	for _, f := range features {
 		for k, v := range f.Tags {
-			didFind = false
-			for _, mk := range keyMap {
-				if k == mk {
-					didFind = true
-					break
-				}
-			}
-			if !didFind {
+			if _, seen := keys[k]; !seen {
+				keys[k] = struct{}{}
 				keyMap = append(keyMap, k)
 			}
-			didFind = false
-
-			switch vt := v.(type) {
-			default:
-				if vt == nil {
-					// ignore nil types
-					continue
-				}
-				return keyMap, valMap, fmt.Errorf("unsupported type for value(%v) with key(%v) in tags for feature %v.", vt, k, f)
-
-			case string:
-				for _, mv := range valMap {
-					tmv, ok := mv.(string)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case fmt.Stringer:
-				for _, mv := range valMap {
-					tmv, ok := mv.(fmt.Stringer)
-					if !ok {
-						continue
-					}
-					if tmv.String() == vt.String() {
-						didFind = true
-						break
-					}
-				}
-
-			case int:
-				for _, mv := range valMap {
-					tmv, ok := mv.(int)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case int8:
-				for _, mv := range valMap {
-					tmv, ok := mv.(int8)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case int16:
-				for _, mv := range valMap {
-					tmv, ok := mv.(int16)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case int32:
-				for _, mv := range valMap {
-					tmv, ok := mv.(int32)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case int64:
-				for _, mv := range valMap {
-					tmv, ok := mv.(int64)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case uint:
-				for _, mv := range valMap {
-					tmv, ok := mv.(uint)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case uint8:
-				for _, mv := range valMap {
-					tmv, ok := mv.(uint8)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case uint16:
-				for _, mv := range valMap {
-					tmv, ok := mv.(uint16)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case uint32:
-				for _, mv := range valMap {
-					tmv, ok := mv.(uint32)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case uint64:
-				for _, mv := range valMap {
-					tmv, ok := mv.(uint64)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case float32:
-				for _, mv := range valMap {
-					tmv, ok := mv.(float32)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case float64:
-				for _, mv := range valMap {
-					tmv, ok := mv.(float64)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			case bool:
-				for _, mv := range valMap {
-					tmv, ok := mv.(bool)
-					if !ok {
-						continue
-					}
-					if tmv == vt {
-						didFind = true
-						break
-					}
-				}
-
-			} // value type switch
-
-			if !didFind {
+			if v == nil {
+				// ignore nil types
+				continue
+			}
+			vk, ok := tagValueKey(v)
+			if !ok {
+				return keyMap, valMap, fmt.Errorf("unsupported type for value(%v) with key(%v) in tags for feature %v.", v, k, f)
+			}
+			if _, seen := vals[vk]; !seen {
+				vals[vk] = struct{}{}
 				valMap = append(valMap, v)
 			}
-
-		} // For f.Tags
-	} // for features
+		}
+	}
 	return keyMap, valMap, nil
 }
 
@@ -576,127 +391,77 @@ func keyvalMapsFromFeatures(features []Feature) (keyMap []string, valMap []inter
 // a keyMap and a valueMap that list the the order of the expected keys and values. It will
 // return a vector map that refers to these two maps.
 func keyvalTagsMap(keyMap []string, valueMap []interface{}, f *Feature) (tags []uint32, err error) {
+	return newTagIndex(keyMap, valueMap).tags(f)
+}
 
+// stringerKey keeps a fmt.Stringer's text apart from a plain string of the
+// same text: the two are different values in a tile.
+type stringerKey string
+
+// tagValueKey returns a map key under which two tag values are the same
+// value of a tile: the same type and value, or for fmt.Stringers the same
+// text. It reports false for a type a tile cannot hold.
+func tagValueKey(v interface{}) (interface{}, bool) {
+	switch tv := v.(type) {
+	case string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, bool:
+		return tv, true
+	case fmt.Stringer:
+		return stringerKey(tv.String()), true
+	}
+	return nil, false
+}
+
+// tagIndex finds the position of a key or a value in the tables of a layer
+// without searching them: a search for each tag of each feature made the
+// encoding of a layer of many distinct values quadratic.
+type tagIndex struct {
+	keys map[string]uint32
+	vals map[interface{}]uint32
+}
+
+func newTagIndex(keyMap []string, valueMap []interface{}) *tagIndex {
+	ix := &tagIndex{keys: make(map[string]uint32, len(keyMap)), vals: make(map[interface{}]uint32, len(valueMap))}
+	for i, k := range keyMap {
+		if _, seen := ix.keys[k]; !seen {
+			ix.keys[k] = uint32(i)
+		}
+	}
+	for i, v := range valueMap {
+		if vk, ok := tagValueKey(v); ok {
+			if _, seen := ix.vals[vk]; !seen {
+				ix.vals[vk] = uint32(i)
+			}
+		}
+	}
+	return ix
+}
+
+// tags returns the tags of a feature as the tile holds them: pairs of the
+// positions of each key and value.
+func (ix *tagIndex) tags(f *Feature) (tags []uint32, err error) {
 	if f == nil {
 		return nil, ErrNilFeature
 	}
-
-	var kidx, vidx int64
-
 	for key, val := range f.Tags {
-
-		kidx, vidx = -1, -1 // Set to known not found value.
-
-		for i, k := range keyMap {
-			if k != key {
-				continue // move to the next key
-			}
-			kidx = int64(i)
-			break // we found a match
-		}
-
-		if kidx == -1 {
+		kidx, ok := ix.keys[key]
+		if !ok {
 			log.Printf("did not find key (%v) in keymap.", key)
 			return tags, fmt.Errorf("did not find key (%v) in keymap.", key)
 		}
-
 		// if val is nil we skip it for now
 		// https://github.com/mapbox/vector-tile-spec/issues/62
 		if val == nil {
 			continue
 		}
-
-		for i, v := range valueMap {
-			switch tv := val.(type) {
-			default:
-				return tags, fmt.Errorf("value (%[1]v) of type (%[1]T) for key (%[2]v) is not supported.", tv, key)
-			case string:
-				vmt, ok := v.(string) // Make sure the type of the Value map matches the type of the Tag's value
-				if !ok || vmt != tv { // and that the values match
-					continue // if they don't match move to the next value.
-				}
-			case fmt.Stringer:
-				vmt, ok := v.(fmt.Stringer)
-				if !ok || vmt.String() != tv.String() {
-					continue
-				}
-			case int:
-				vmt, ok := v.(int)
-				if !ok || vmt != tv {
-					continue
-				}
-			case int8:
-				vmt, ok := v.(int8)
-				if !ok || vmt != tv {
-					continue
-				}
-			case int16:
-				vmt, ok := v.(int16)
-				if !ok || vmt != tv {
-					continue
-				}
-			case int32:
-				vmt, ok := v.(int32)
-				if !ok || vmt != tv {
-					continue
-				}
-			case int64:
-				vmt, ok := v.(int64)
-				if !ok || vmt != tv {
-					continue
-				}
-			case uint:
-				vmt, ok := v.(uint)
-				if !ok || vmt != tv {
-					continue
-				}
-			case uint8:
-				vmt, ok := v.(uint8)
-				if !ok || vmt != tv {
-					continue
-				}
-			case uint16:
-				vmt, ok := v.(uint16)
-				if !ok || vmt != tv {
-					continue
-				}
-			case uint32:
-				vmt, ok := v.(uint32)
-				if !ok || vmt != tv {
-					continue
-				}
-			case uint64:
-				vmt, ok := v.(uint64)
-				if !ok || vmt != tv {
-					continue
-				}
-
-			case float32:
-				vmt, ok := v.(float32)
-				if !ok || vmt != tv {
-					continue
-				}
-			case float64:
-				vmt, ok := v.(float64)
-				if !ok || vmt != tv {
-					continue
-				}
-			case bool:
-				vmt, ok := v.(bool)
-				if !ok || vmt != tv {
-					continue
-				}
-			} // Values Switch Statement
-			// if the values match let's record the index.
-			vidx = int64(i)
-			break // we found our value no need to continue on.
-		} // range on value
-
-		if vidx == -1 { // None of the values matched.
+		vk, ok := tagValueKey(val)
+		if !ok {
+			return tags, fmt.Errorf("value (%[1]v) of type (%[1]T) for key (%[2]v) is not supported.", val, key)
+		}
+		vidx, ok := ix.vals[vk]
+		if !ok {
 			return tags, fmt.Errorf("did not find a value: %v in valuemap.", val)
 		}
-		tags = append(tags, uint32(kidx), uint32(vidx))
-	} // Move to the next tag key and value.
-
+		tags = append(tags, kidx, vidx)
+	}
 	return tags, nil
 }
