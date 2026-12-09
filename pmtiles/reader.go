@@ -1,0 +1,192 @@
+package pmtiles
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+)
+
+// Reader reads tiles from an archive. It is safe for use by several
+// goroutines at once.
+//
+// It reads through an io.ReaderAt, so the archive need not be a local file:
+// anything that answers a byte range (an object in a store, an HTTP server)
+// will do. The header and root directory are read once when the archive is
+// opened; a leaf directory is read when a tile in it is first asked for and
+// kept from then on.
+type Reader struct {
+	Header Header
+
+	r      io.ReaderAt
+	closer io.Closer
+	root   []Entry
+
+	mu     sync.Mutex
+	leaves map[uint64][]Entry // by offset within the leaf directories
+}
+
+// Open opens an archive file.
+func Open(path string) (*Reader, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	r, err := NewReader(f)
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	r.closer = f
+	return r, nil
+}
+
+// NewReader reads an archive through r.
+func NewReader(r io.ReaderAt) (*Reader, error) {
+	// header and root directory are in the first 16 KiB by the format's rule
+	first := make([]byte, rootMax)
+	n, err := r.ReadAt(first, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	first = first[:n]
+	h, err := decodeHeader(first)
+	if err != nil {
+		return nil, err
+	}
+	rd := &Reader{Header: h, r: r, leaves: map[uint64][]Entry{}}
+	var rootBytes []byte
+	if end := h.RootOffset + h.RootLength; end <= uint64(len(first)) && h.RootOffset <= end {
+		rootBytes = first[h.RootOffset:end]
+	} else if rootBytes, err = rd.section(h.RootOffset, h.RootLength); err != nil {
+		return nil, err
+	}
+	if rd.root, err = rd.directory(rootBytes); err != nil {
+		return nil, err
+	}
+	return rd, nil
+}
+
+// Close closes the file of a Reader made by Open.
+func (r *Reader) Close() error {
+	if r.closer != nil {
+		return r.closer.Close()
+	}
+	return nil
+}
+
+func (r *Reader) section(offset, length uint64) ([]byte, error) {
+	b := make([]byte, length)
+	if _, err := r.r.ReadAt(b, int64(offset)); err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, fmt.Errorf("pmtiles: reading %d bytes at %d: %w", length, offset, err)
+	}
+	return b, nil
+}
+
+func (r *Reader) directory(b []byte) ([]Entry, error) {
+	raw, err := decompress(r.Header.InternalCompression, b)
+	if err != nil {
+		return nil, err
+	}
+	return decodeDirectory(raw)
+}
+
+func (r *Reader) leaf(e Entry) ([]Entry, error) {
+	r.mu.Lock()
+	entries, ok := r.leaves[e.Offset]
+	r.mu.Unlock()
+	if ok {
+		return entries, nil
+	}
+	if e.Offset+uint64(e.Length) > r.Header.LeafLength {
+		return nil, errDirectory
+	}
+	b, err := r.section(r.Header.LeafOffset+e.Offset, uint64(e.Length))
+	if err != nil {
+		return nil, err
+	}
+	if entries, err = r.directory(b); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.leaves[e.Offset] = entries
+	r.mu.Unlock()
+	return entries, nil
+}
+
+// Tile returns the bytes of a tile as they are stored (compressed with
+// Header.TileCompression), or nil when the archive has no such tile.
+func (r *Reader) Tile(z uint8, x, y uint32) ([]byte, error) {
+	if z > MaxZoom || uint64(x) >= 1<<z || uint64(y) >= 1<<z {
+		return nil, nil
+	}
+	return r.TileByID(ZXYToID(z, x, y))
+}
+
+// TileByID is Tile for a tile number.
+func (r *Reader) TileByID(id uint64) ([]byte, error) {
+	entries := r.root
+	// the root and up to three levels of leaves
+	for depth := 0; depth < 4; depth++ {
+		e, ok := find(entries, id)
+		if !ok {
+			return nil, nil
+		}
+		if e.RunLength > 0 {
+			if e.Offset+uint64(e.Length) > r.Header.TileDataLength {
+				return nil, errDirectory
+			}
+			return r.section(r.Header.TileDataOffset+e.Offset, uint64(e.Length))
+		}
+		var err error
+		if entries, err = r.leaf(e); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("pmtiles: directories nest deeper than the format allows")
+}
+
+// Metadata returns the archive's metadata, a JSON object.
+func (r *Reader) Metadata() ([]byte, error) {
+	if r.Header.MetadataLength == 0 {
+		return []byte("{}"), nil
+	}
+	b, err := r.section(r.Header.MetadataOffset, r.Header.MetadataLength)
+	if err != nil {
+		return nil, err
+	}
+	return decompress(r.Header.InternalCompression, b)
+}
+
+// Entries calls yield for every tile entry of the archive in tile id order,
+// until yield returns false.
+func (r *Reader) Entries(yield func(Entry) bool) error {
+	var walk func(entries []Entry, depth int) (bool, error)
+	walk = func(entries []Entry, depth int) (bool, error) {
+		for _, e := range entries {
+			if e.RunLength > 0 {
+				if !yield(e) {
+					return false, nil
+				}
+				continue
+			}
+			if depth == 3 {
+				return false, errors.New("pmtiles: directories nest deeper than the format allows")
+			}
+			sub, err := r.leaf(e)
+			if err != nil {
+				return false, err
+			}
+			if more, err := walk(sub, depth+1); err != nil || !more {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	_, err := walk(r.root, 0)
+	return err
+}
