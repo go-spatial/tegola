@@ -1,12 +1,18 @@
 package pmtiles
 
 import (
+	"container/list"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"sync"
 )
+
+// DefaultLeafCacheEntries is how many directory entries a Reader keeps from
+// the leaf directories it has read, unless SetLeafCacheEntries says otherwise:
+// about 24 MiB.
+const DefaultLeafCacheEntries = 1 << 20
 
 // Reader reads tiles from an archive. It is safe for use by several
 // goroutines at once.
@@ -15,7 +21,8 @@ import (
 // anything that answers a byte range (an object in a store, an HTTP server)
 // will do. The header and root directory are read once when the archive is
 // opened; a leaf directory is read when a tile in it is first asked for and
-// kept from then on.
+// kept in a cache of recently used leaf directories, bounded by the number of
+// entries it holds (SetLeafCacheEntries).
 type Reader struct {
 	Header Header
 
@@ -23,8 +30,39 @@ type Reader struct {
 	closer io.Closer
 	root   []Entry
 
-	mu     sync.Mutex
-	leaves map[uint64][]Entry // by offset within the leaf directories
+	mu         sync.Mutex
+	leaves     map[uint64]*list.Element // by offset within the leaf directories
+	lru        *list.List               // of *leafDir, most recently used first
+	cached     int                      // entries held in the cache
+	maxEntries int
+}
+
+type leafDir struct {
+	offset  uint64
+	entries []Entry
+}
+
+// SetLeafCacheEntries bounds the leaf directory cache to n entries in all
+// (each about 24 bytes); n <= 0 turns the cache off. Leaf directories used
+// least recently are dropped first. A single directory larger than n is read
+// for each tile and not kept.
+func (r *Reader) SetLeafCacheEntries(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.maxEntries = n
+	r.trim()
+}
+
+// trim drops least recently used leaf directories until the cache fits; r.mu
+// is held.
+func (r *Reader) trim() {
+	for r.cached > r.maxEntries && r.lru.Len() > 0 {
+		el := r.lru.Back()
+		d := el.Value.(*leafDir)
+		r.lru.Remove(el)
+		delete(r.leaves, d.offset)
+		r.cached -= len(d.entries)
+	}
 }
 
 // Open opens an archive file.
@@ -55,7 +93,7 @@ func NewReader(r io.ReaderAt) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	rd := &Reader{Header: h, r: r, leaves: map[uint64][]Entry{}}
+	rd := &Reader{Header: h, r: r, leaves: map[uint64]*list.Element{}, lru: list.New(), maxEntries: DefaultLeafCacheEntries}
 	var rootBytes []byte
 	if end := h.RootOffset + h.RootLength; end <= uint64(len(first)) && h.RootOffset <= end {
 		rootBytes = first[h.RootOffset:end]
@@ -97,11 +135,13 @@ func (r *Reader) directory(b []byte) ([]Entry, error) {
 
 func (r *Reader) leaf(e Entry) ([]Entry, error) {
 	r.mu.Lock()
-	entries, ok := r.leaves[e.Offset]
-	r.mu.Unlock()
-	if ok {
+	if el, ok := r.leaves[e.Offset]; ok {
+		r.lru.MoveToFront(el)
+		entries := el.Value.(*leafDir).entries
+		r.mu.Unlock()
 		return entries, nil
 	}
+	r.mu.Unlock()
 	if e.Offset+uint64(e.Length) > r.Header.LeafLength {
 		return nil, errDirectory
 	}
@@ -109,12 +149,18 @@ func (r *Reader) leaf(e Entry) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if entries, err = r.directory(b); err != nil {
+	entries, err := r.directory(b)
+	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
-	r.leaves[e.Offset] = entries
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if _, ok := r.leaves[e.Offset]; ok || len(entries) > r.maxEntries {
+		return entries, nil // another goroutine cached it meanwhile, or it can never fit
+	}
+	r.leaves[e.Offset] = r.lru.PushFront(&leafDir{offset: e.Offset, entries: entries})
+	r.cached += len(entries)
+	r.trim()
 	return entries, nil
 }
 

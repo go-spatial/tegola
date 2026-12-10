@@ -338,14 +338,32 @@ func TestLeaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rd.Close()
-	for i := 0; i < count; i += 10 {
-		_, x, y := IDToZXY(ZXYToID(z, 0, 0) + uint64(i))
-		got, err := rd.Tile(z, x, y)
-		if err != nil {
-			t.Fatal(err)
+	read := func(name string) {
+		for i := 0; i < count; i += 10 {
+			_, x, y := IDToZXY(ZXYToID(z, 0, 0) + uint64(i))
+			got, err := rd.Tile(z, x, y)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := bytes.Repeat([]byte{byte(i)}, lengths[i]); !bytes.Equal(got, want) {
+				t.Fatalf("%s: tile %d: %v, want %v", name, i, got, want)
+			}
 		}
-		if want := bytes.Repeat([]byte{byte(i)}, lengths[i]); !bytes.Equal(got, want) {
-			t.Fatalf("tile %d: %v, want %v", i, got, want)
+	}
+	read("default cache")
+	if rd.lru.Len() < 2 {
+		t.Fatalf("%d leaf directories cached, want several", rd.lru.Len())
+	}
+	// A cache smaller than all the leaves together keeps within its bound and
+	// still reads every tile; a cache of 0 keeps nothing.
+	for _, n := range []int{rd.cached / 3, 0} {
+		rd.SetLeafCacheEntries(n)
+		read(fmt.Sprintf("cache of %d entries", n))
+		if rd.cached > n {
+			t.Fatalf("cache holds %d entries, bound %d", rd.cached, n)
+		}
+		if n == 0 && rd.lru.Len() != 0 {
+			t.Fatalf("cache of 0 holds %d directories", rd.lru.Len())
 		}
 	}
 }
