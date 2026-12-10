@@ -27,6 +27,8 @@ Don’t be afraid to reach out if you have any questions.  You can reach us on t
 
 ## Making a Contribution to the code base.
 
+Contributions made with AI tools are welcome on the same terms as any other; see [AI_POLICY.md](AI_POLICY.md).
+
 For the Tegola project our master branch is always the most recent stable version of the code base. The current release candidate will be in a branch name for the next version of the software. For example if the current release is v0.6.1 the next release will be v0.7.0, the release candidate branch will be called “v0.7.0”. Please, base all of your pull requests on the release candidate branch.
 
 ### Discuss your design
