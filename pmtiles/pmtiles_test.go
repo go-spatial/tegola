@@ -367,3 +367,77 @@ func TestLeaves(t *testing.T) {
 		}
 	}
 }
+
+// archiveWith is an archive of a header and an uncompressed root directory,
+// with nothing behind it unless rest says.
+func archiveWith(h Header, root []Entry, rest []byte) []byte {
+	dir := encodeDirectory(root)
+	h.InternalCompression = CompressionNone
+	h.RootOffset, h.RootLength = HeaderLen, uint64(len(dir))
+	b := append(h.encode(), dir...)
+	return append(b, rest...)
+}
+
+// A damaged or hostile archive is refused with an error: no panic, and no
+// allocation of whatever size its header or directories claim.
+func TestHostileArchives(t *testing.T) {
+	open := func(b []byte) (*Reader, error) { return NewReader(bytes.NewReader(b)) }
+
+	t.Run("root outside the first 16 KiB", func(t *testing.T) {
+		h := Header{RootOffset: rootMax, RootLength: 1 << 40}
+		b := h.encode()
+		if _, err := open(b); err == nil {
+			t.Fatal("opened")
+		}
+	})
+	t.Run("root length overflows", func(t *testing.T) {
+		b := archiveWith(Header{}, []Entry{{TileID: 0, Offset: 0, Length: 1, RunLength: 1}}, nil)
+		le := binary.LittleEndian
+		le.PutUint64(b[16:], ^uint64(0)-HeaderLen+2) // RootLength: offset plus length wraps
+		if _, err := open(b); err == nil {
+			t.Fatal("opened")
+		}
+	})
+	t.Run("leaf entry past the leaf directories, offset wrapping", func(t *testing.T) {
+		b := archiveWith(Header{LeafLength: 10}, []Entry{{TileID: 0, Offset: ^uint64(0) - 5, Length: 8, RunLength: 0}}, nil)
+		r, err := open(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Tile(0, 0, 0); err == nil {
+			t.Fatal("read a tile")
+		}
+	})
+	t.Run("tile entry past the tile data, offset wrapping", func(t *testing.T) {
+		b := archiveWith(Header{TileDataLength: 10}, []Entry{{TileID: 0, Offset: ^uint64(0) - 5, Length: 8, RunLength: 1}}, nil)
+		r, err := open(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Tile(0, 0, 0); err == nil {
+			t.Fatal("read a tile")
+		}
+	})
+	t.Run("directory claims more entries than its bytes hold", func(t *testing.T) {
+		dir := binary.AppendUvarint(nil, 1<<40)
+		dir = append(dir, make([]byte, 64)...)
+		if _, err := decodeDirectory(dir); err == nil {
+			t.Fatal("decoded")
+		}
+	})
+	t.Run("gzip that inflates past the limit", func(t *testing.T) {
+		defer func(n int) { maxInflated = n }(maxInflated)
+		maxInflated = 1 << 16
+		z, err := compress(CompressionGzip, make([]byte, maxInflated+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decompress(CompressionGzip, z); err == nil {
+			t.Fatal("inflated")
+		}
+		z, _ = compress(CompressionGzip, make([]byte, maxInflated))
+		if _, err := decompress(CompressionGzip, z); err != nil {
+			t.Fatalf("at the limit: %v", err)
+		}
+	})
+}

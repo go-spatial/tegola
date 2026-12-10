@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sync"
 )
@@ -94,13 +95,12 @@ func NewReader(r io.ReaderAt) (*Reader, error) {
 		return nil, err
 	}
 	rd := &Reader{Header: h, r: r, leaves: map[uint64]*list.Element{}, lru: list.New(), maxEntries: DefaultLeafCacheEntries}
-	var rootBytes []byte
-	if end := h.RootOffset + h.RootLength; end <= uint64(len(first)) && h.RootOffset <= end {
-		rootBytes = first[h.RootOffset:end]
-	} else if rootBytes, err = rd.section(h.RootOffset, h.RootLength); err != nil {
-		return nil, err
+	// The format puts the root directory within the first 16 KiB, which were
+	// just read; an archive that says otherwise is not followed elsewhere.
+	if h.RootOffset < HeaderLen || !within(h.RootOffset, h.RootLength, uint64(len(first))) {
+		return nil, fmt.Errorf("pmtiles: the root directory (%d bytes at %d) is not within the first %d bytes of the archive", h.RootLength, h.RootOffset, len(first))
 	}
-	if rd.root, err = rd.directory(rootBytes); err != nil {
+	if rd.root, err = rd.directory(first[h.RootOffset : h.RootOffset+h.RootLength]); err != nil {
 		return nil, err
 	}
 	return rd, nil
@@ -114,7 +114,16 @@ func (r *Reader) Close() error {
 	return nil
 }
 
+// within says whether length bytes at offset end by limit, without
+// overflowing.
+func within(offset, length, limit uint64) bool {
+	return offset <= limit && length <= limit-offset
+}
+
 func (r *Reader) section(offset, length uint64) ([]byte, error) {
+	if offset > math.MaxInt64 || length > math.MaxInt64-offset {
+		return nil, fmt.Errorf("pmtiles: %d bytes at %d is past any file", length, offset)
+	}
 	b := make([]byte, length)
 	if _, err := r.r.ReadAt(b, int64(offset)); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -142,7 +151,7 @@ func (r *Reader) leaf(e Entry) ([]Entry, error) {
 		return entries, nil
 	}
 	r.mu.Unlock()
-	if e.Offset+uint64(e.Length) > r.Header.LeafLength {
+	if !within(e.Offset, uint64(e.Length), r.Header.LeafLength) {
 		return nil, errDirectory
 	}
 	b, err := r.section(r.Header.LeafOffset+e.Offset, uint64(e.Length))
@@ -183,7 +192,7 @@ func (r *Reader) TileByID(id uint64) ([]byte, error) {
 			return nil, nil
 		}
 		if e.RunLength > 0 {
-			if e.Offset+uint64(e.Length) > r.Header.TileDataLength {
+			if !within(e.Offset, uint64(e.Length), r.Header.TileDataLength) {
 				return nil, errDirectory
 			}
 			return r.section(r.Header.TileDataOffset+e.Offset, uint64(e.Length))
@@ -200,6 +209,9 @@ func (r *Reader) TileByID(id uint64) ([]byte, error) {
 func (r *Reader) Metadata() ([]byte, error) {
 	if r.Header.MetadataLength == 0 {
 		return []byte("{}"), nil
+	}
+	if r.Header.MetadataLength > uint64(maxInflated) {
+		return nil, fmt.Errorf("pmtiles: metadata of %d bytes, over the %d read", r.Header.MetadataLength, maxInflated)
 	}
 	b, err := r.section(r.Header.MetadataOffset, r.Header.MetadataLength)
 	if err != nil {

@@ -300,8 +300,8 @@ func decodeDirectory(b []byte) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	// every entry takes four bytes at least
-	if count > uint64(len(b)) {
+	// every entry takes four bytes at least, one varint in each column
+	if count > uint64(len(b))/4 {
 		return nil, errDirectory
 	}
 	entries := make([]Entry, count)
@@ -395,7 +395,19 @@ func decompress(c Compression, b []byte) ([]byte, error) {
 			return nil, err
 		}
 		defer r.Close()
-		return io.ReadAll(r)
+		out, err := io.ReadAll(io.LimitReader(r, int64(maxInflated)+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(out) > maxInflated {
+			return nil, fmt.Errorf("pmtiles: a directory or metadata inflates past %d bytes", maxInflated)
+		}
+		return out, nil
 	}
 	return nil, fmt.Errorf("pmtiles: %v compression is not read", c)
 }
+
+// maxInflated bounds what a directory or the metadata may take once
+// decompressed: a leaf directory of a planet archive is a few MiB, so this
+// leaves room while a gzip bomb in a damaged or hostile archive is refused.
+var maxInflated = 256 << 20
