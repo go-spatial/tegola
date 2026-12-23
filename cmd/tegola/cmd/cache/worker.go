@@ -46,6 +46,10 @@ func seedWorker(overwrite bool, logThresholdMs int64) func(ctx context.Context, 
 
 		//	filter down the layers we need for this zoom
 		m = m.FilterLayersByZoom(z)
+		if len(m.Layers) == 0 {
+			log.Debugf("map (%v) has no layers, at zoom %v. skipping tile (%v/%v/%v)", mt.MapName, z, z, x, y)
+			return nil
+		}
 
 		//	check if overwriting the cache is not ok
 		if !overwrite {
