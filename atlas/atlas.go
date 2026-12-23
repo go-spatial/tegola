@@ -112,7 +112,7 @@ func (a *Atlas) AllMaps() []Map {
 }
 
 // SeedMapTile will generate a tile and persist it to the
-// configured cache backend
+// configured cache backend. Maps without layers are skipped.
 func (a *Atlas) SeedMapTile(ctx context.Context, m Map, z, x, y uint) error {
 
 	if a == nil {
@@ -122,6 +122,11 @@ func (a *Atlas) SeedMapTile(ctx context.Context, m Map, z, x, y uint) error {
 	}
 
 	if len(m.Params) > 0 {
+		return nil
+	}
+
+	// without layers there is nothing to encode
+	if len(m.Layers) == 0 {
 		return nil
 	}
 
