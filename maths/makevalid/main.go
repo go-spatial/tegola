@@ -252,6 +252,9 @@ func destructure5(ctx context.Context, hm hitmap.Interface, cpbx *geom.Extent, p
 					continue
 				}
 			}
+			// err is declared per iteration: all workers used to assign the
+			// err of the enclosing function, which is a data race.
+			var err error
 			ringCols[i], err = plyg.BuildRingCol(
 				ctx,
 				hm,
